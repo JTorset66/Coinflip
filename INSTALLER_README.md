@@ -25,8 +25,8 @@ Example: if a sample contains 1,000 flips, the expected number of heads is 500. 
 - Watch progress, throughput, estimated time remaining, and largest deviation seen.
 - View a live bell-curve style plot of the deviation distribution.
 - Mark and count rare high-deviation events above a chosen threshold.
-- Save deviation results to a `.data` file.
-- Load saved `.data` files later and inspect them in the plot view.
+- Save deviation results to a deviation file.
+- Load saved deviation files later and inspect them in the plot view.
 - Use a DPI-aware Windows layout that follows the active display scaling setting.
 - Use a fixed 9/8 UI boost so a 200% Windows display renders controls and text closer to a 225% scale.
 - Open the main window directly maximized to the current Windows monitor work area.
@@ -62,26 +62,25 @@ Produces the same deviation metric and is useful for fast statistical analysis. 
 
 ## Output Files
 
-If `Save output file` is enabled, Coinflip writes one 16-bit value per sample:
+Coinflip suggests an unused filename in Documents. Select `Save output file` and choose the extension before starting. Loading data leaves the output path alone. The next run uses a fresh default name after a successful save.
 
-```text
-deviation_clamped = Clamp(|Heads - n/2|, 0..65535)
-```
+- **Exact `.cfdata`** is the default. It preserves half-head deviations for odd flip counts. At 350,757 flips, both 175,378 and 175,379 heads are 0.5 from the midpoint.
+- **Legacy `.data`** is compatible with earlier versions. It stores the absolute difference from the integer midpoint (rounded down), limited to 65,535. For odd counts or large deviations, reloading a legacy export can give different statistics from the live graph.
 
-The output file is a raw little-endian binary `.data` file. Each sample uses 2 bytes.
+Both formats are little-endian. Exact files start with ASCII `CFDATA1` followed by a zero byte and an eight-byte flip count. Each four-byte integer after that holds twice the absolute deviation. Divide by two for heads. Legacy files have no header and contain one unsigned two-byte integer per sample.
 
-Saved files can be loaded back into Coinflip for plotting and review.
+Coinflip asks before replacing an existing file. It writes a temporary file in the destination directory and checks its size before replacement. Stopping keeps completed samples. A failed save leaves the destination intact. If the final rename fails, the log gives the recovery path.
 
 ## Basic Use
 
 1. Choose the number of flips per sample.
-2. Choose the number of samples and worker-thread behavior.
-3. Select bit-exact or binomial sampling.
+2. Choose the sample count and worker policy. For a fixed 1,024 workers, select `1,024 workers`. Auto uses logical CPUs for Bit-Exact and logical CPUs squared for binomial methods, capped at 4,096.
+3. Select Bit-Exact or Binomial. The live graph starts on in all modes. Clear it to skip graph collection.
 4. Optionally enable output file saving.
 5. Click `Start`.
-6. Watch the compact log, high-contrast progress display, `cf/ms` throughput, total coin flips, final text speed summary, maximum deviation, and live plot.
+6. Check Avg and Live in `cf/ms` above the plot. The log also reports samples per second. Binomial speeds express equivalent flips. Standard deviations show two decimal places.
 7. Click `Stop` if you want to end the run early.
-8. Use `Load data...` to inspect a saved `.data` file later.
+8. Use `Load data...` to inspect a saved deviation file later.
 
 ## Notes
 

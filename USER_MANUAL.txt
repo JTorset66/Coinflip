@@ -12,7 +12,7 @@ Coinflip runs many independent fair-coin samples. For each sample it compares th
 absolute deviation = |Heads - ExpectedHeads|
 ```
 
-If a sample contains `350,757` flips, the expected number of heads is about half of that. Coinflip stores or plots how far the actual heads count moved away from that expected value.
+If a sample contains `350,757` flips, the expected number of heads is 175,378.5. Coinflip stores or plots how far the actual heads count moved away from that expected value.
 
 Important terms:
 
@@ -20,7 +20,7 @@ Important terms:
 - `cf/ms` means coin flips per millisecond.
 - `sample` means one full fair-coin experiment containing the configured number of flips.
 - `deviation` means how far a sample moved away from the expected heads count.
-- `1s`, `2s`, and so on are sigma-scaled deviations. A larger sigma value is a rarer result.
+- `1.00σ`, `2.00σ` and similar values express deviations in standard deviations of the heads count. A larger sigma value is a rarer result.
 - `max` is the largest deviation seen in the run.
 
 Coinflip is designed for two related jobs:
@@ -32,7 +32,7 @@ Coinflip is designed for two related jobs:
 
 The main window is divided into these working areas:
 
-- `Settings`: workload size, sampler mode, binomial method, output file settings, and thread policy.
+- `Settings`: workload size, sampler mode, binomial method, output file settings, and worker policy.
 - `Run Log`: run history, progress messages, final speed/results, save/load/copy/analyse tools.
 - `Progress`: large percentage display while a run is active.
 - `Live status`: compact status line with progress, ETA, throughput, live speed, and max result.
@@ -51,12 +51,12 @@ The Help menu opens installed text documents with the user's default text editor
 
 ## 3. Quick Start
 
-1. Choose `Flips / sample`.
-2. Choose `Instances / run-block` and `Run-blocks / thread`.
+1. Choose `Flips per sample`.
+2. Choose `Samples per block` and `Blocks per worker`.
 3. Choose `Sampler`: bit-exact or binomial.
 4. If using binomial mode, choose the binomial method.
-5. Choose a thread policy.
-6. Leave `Save output file` off unless you need a `.data` file.
+5. Choose a worker policy.
+6. Leave `Save output file` off unless you need a deviation file.
 7. Choose whether `Live graph` should be selected.
 8. Click `Start`.
 9. Wait for `Finished: complete`.
@@ -66,11 +66,13 @@ For method comparisons, run each method more than once. Very short runs can be a
 
 ## 4. Workload Settings
 
-### Instances / Run-Block
+Use positive whole numbers with optional thousands commas. Flip counts are limited to 2,147,483,647. Local batches support 1 to 65,535 samples, CLT K supports 1 to 1,000,000 and file buffers support 1 to 2,048 MiB. Totals must fit in signed 64 bits. Coinflip checks estimated buffers against half the currently available physical memory. The selected workload and method stay locked during a run.
+
+### Samples per block
 
 This is how many samples each worker processes in one run-block. Larger values reduce overhead but make each block longer.
 
-### Run-Blocks / Thread
+### Blocks per worker
 
 This is how many blocks each thread performs. Total samples are:
 
@@ -78,7 +80,7 @@ This is how many blocks each thread performs. Total samples are:
 threads x run-blocks/thread x instances/run-block
 ```
 
-### Flips / Sample
+### Flips per sample
 
 This is the number of coin flips inside each sample. Larger values make each sample more expensive and change the sigma scale.
 
@@ -86,9 +88,9 @@ This is the number of coin flips inside each sample. Larger values make each sam
 
 Used only when `Save output file` is selected. Larger buffers reduce file-write overhead. It does not affect normal log saving.
 
-### Local Batch Samples
+### Batch size
 
-Controls how often worker threads flush local progress/data to shared state. Larger batches reduce locking overhead; smaller batches update progress more often.
+The default is 10,000 samples. Larger batches reduce time spent waiting for other workers. Smaller batches publish progress more often. Coinflip also publishes the final partial batch when you stop.
 
 ## 5. Sampler Modes
 
@@ -102,7 +104,9 @@ Bit-exact mode generates random bits and counts them directly:
 0 = tails
 ```
 
-This is the strictest simulation path. It is slower than binomial sampling because it performs the individual bit-level coin flip work.
+Choose `Bit-Exact (xoshiro256++)` to generate and count bits in one pass. The five CPU paths give the same head counts for the same seed, worker count and workload. Choose `Bit-Exact (buffered RandomData)` to retain the older PureBasic bit generator.
+
+Choose `Run > Simulation seed` to repeat a run. Enter a whole number from 0 to 9,223,372,036,854,775,807 or type `auto` for a fresh seed each time. The setting applies to xoshiro256++ and all binomial methods. A blank entry or Cancel leaves it unchanged. Reset restores automatic seeding. The run log records the seed where applicable. The order of saved batches may vary with thread scheduling.
 
 Use bit-exact mode when you want the closest model of actual flip-by-flip generation.
 
@@ -124,7 +128,7 @@ These controls matter only when `Sampler` is set to `BINOMIAL`.
 
 ### BTPE Exact
 
-An exact binomial sampler. Usually very fast for the workload sizes used by Coinflip.
+An exact binomial sampler. For 60 flips or fewer it uses the small-sample fallback via BTRD. Usually very fast for the workload sizes used by Coinflip.
 
 ### BTRD Exact
 
@@ -144,7 +148,7 @@ Use this for speed/approximation experiments, not when you need exact binomial t
 
 An exact path inspired by CPython-style binomial generation behaviour. Useful as another exact comparison point.
 
-## 7. Kernel Policy
+## 7. Bit-Exact kernel
 
 Kernel policy matters only in bit-exact mode. It controls how generated random bits are counted.
 
@@ -159,58 +163,51 @@ Options include:
 
 If a forced kernel is unavailable, Coinflip logs a note and falls back to an available mode.
 
-## 8. Thread Policy
+## 8. Worker policy
 
 Coinflip uses worker threads for simulation work.
 
-Thread policies:
+Worker policies:
 
-- `CPUs^2`: default high-throughput policy.
-- `CPUs`: one worker per logical CPU.
-- `Custom`: user-selected thread count.
+- `Automatic by sampler` is the default. Both Bit-Exact choices use one worker per logical CPU. All binomial methods use the square of that count. The maximum is 4,096.
+- `Logical CPUs squared` always uses the squared count up to that limit.
+- `Logical CPUs` always uses one worker per logical CPU.
+- `Custom` accepts 1 to 4,096 workers.
+- `1,024 workers` sets a fixed count and disables the custom input.
 
-More threads can improve throughput, but too many can also increase scheduling overhead. For stable benchmarks, keep the same thread policy across compared runs.
+On a 24-logical-CPU machine, Auto selects 24 Bit-Exact or 576 binomial workers. Changing sampler preserves an explicit policy. Reset restores Auto. At 10,000 instances and 20 blocks per worker the 1,024 preset produces 204,800,000 samples. A larger worker count also increases the total workload unless you adjust the block count or instances. Use samples per second to compare different totals. Preparing a larger worker pool can take longer. Coinflip reuses the pool while the count stays the same.
+
+More threads can improve throughput, but too many can also increase scheduling overhead. For stable benchmarks, keep the same worker policy across compared runs.
 
 ## 9. Save Output File
 
-`Save output file` creates a raw binary `.data` file containing one 16-bit value per sample:
+Coinflip suggests an unused filename in Documents. Select `Save output file` and choose the extension before starting. Loading data leaves the output path alone. The next run uses a fresh default name after a successful save.
 
-```text
-deviation_clamped = Clamp(|Heads - n/2|, 0..65535)
-```
+- **Exact `.cfdata`** is the default. It preserves half-head deviations for odd flip counts. At 350,757 flips, both 175,378 and 175,379 heads are 0.5 from the midpoint.
+- **Legacy `.data`** is compatible with earlier versions. It stores the absolute difference from the integer midpoint (rounded down), limited to 65,535. For odd counts or large deviations, reloading a legacy export can give different statistics from the live graph.
 
-Each sample uses 2 bytes. File size is approximately:
+Both formats are little-endian. Exact files start with ASCII `CFDATA1` followed by a zero byte and an eight-byte flip count. Each four-byte integer after that holds twice the absolute deviation. Divide by two for heads. Legacy files have no header and contain one unsigned two-byte integer per sample.
 
-```text
-samples x 2 bytes
-```
-
-This output is for plot loading and external analysis. It is not the same as saving the Run Log.
-
-When output is enabled:
-
-- `Output path` chooses the `.data` file.
-- `Browse` selects the path.
-- `Output buffer` controls buffered binary writing.
-
-When output is off, no `.data` file is written.
+Coinflip asks before replacing an existing file. It writes a temporary file in the destination directory and checks its size before replacement. Stopping keeps completed samples. A failed save leaves the destination intact. If the final rename fails, the log gives the recovery path.
 
 ## 10. Live Graph and Plot Behaviour
 
-`Live graph` controls whether the run collects distribution data for the live plot while the simulation is running.
+`Live graph` starts on in every mode. A dark blue checkmark shows that it is selected. You can change it before a run. Coinflip remembers the choice for each family until Reset or exit.
 
 - Selected: Coinflip collects plot statistics during the run and refreshes the graph.
 - Not selected: Coinflip skips live graph collection for maximum benchmark speed and leaves the previous plot visible.
 
 The graph selection is captured at run start and locked for the whole run. This is important for fair benchmarking: the log label matches the actual run behaviour.
 
-The plot can also show saved `.data` files loaded with `Load data...`.
+The plot can also show saved `.cfdata` and `.data` files loaded with `Load data...`.
+
+The chart labels the current source as example data, a loaded file, live samples or the last graphed run. The teal curve is a fitted normal reference. Darker shading marks one observed standard deviation on either side of the mean. Blue marks the maximum. Orange marks the threshold and occupied bins at or above it. Absolute deviations have a folded distribution. The chart and the Absolute deviation line use the measured spread of absolute deviations. The result in σ uses the theoretical standard deviation of the heads count. With 350,757 flips, this is 296.12 heads.
 
 ### Threshold
 
 The threshold marks high-deviation values on the plot and counts how often deviations reach or exceed that threshold.
 
-Changing the threshold while stopped refreshes the plot. During a run, the threshold is locked so live statistics remain consistent.
+Changing the threshold while stopped recalculates the count and markers. Values above 65,535 are counted in the final bin. The maximum and moments retain full precision. During a run, the threshold is locked so live statistics remain consistent.
 
 ## 11. Running, Stopping, and Resetting
 
@@ -229,7 +226,7 @@ Starts a run with the current settings. The app logs:
 
 ### Stop
 
-Requests a graceful stop. Workers finish current batches, then the run finalizes. Stopped runs may have fewer samples than planned, and the log records actual completed samples.
+Requests a graceful stop. Workers publish completed samples, including partial batches, before the run finalizes. Stopped runs may have fewer samples than planned, and the log records actual completed samples.
 
 ### Reset
 
@@ -244,13 +241,25 @@ The Run Log records all visible run information. A completed run includes:
 - `CPU`: processor name.
 - `Plan`: samples, flips per sample, and threads.
 - `Plan cf`: total planned coin flips.
+- `Work` gives blocks per worker, samples per block and the local batch size.
 - `Output`: output file state.
 - `Graph`: selected or not selected.
-- `Stats`: sigma scale and expected max range.
+- `Stats` gives the fair-coin standard deviation and, for large experiments, an estimated maximum absolute deviation and approximate central 90% range. Some fair runs will fall outside it.
+- `Seed` identifies the random stream for replayable samplers. Buffered RandomData has no replay seed.
 - `Mode`: sampler and method/kernel.
-- `Finished`: complete or stopped early.
+- `Finished`: complete, stopped early or failed. Analyse excludes interrupted and failed runs.
 - `Result`: max deviation, percent, and sigma.
-- `Speed`: average throughput.
+- `Speed` gives average cf/ms. Binomial rates indicate equivalent flips because these samplers draw head counts directly.
+- `Rate` gives completed samples per second.
+- `Absolute deviation` gives the observed mean, population standard deviation and number of samples reaching the threshold when the graph collected data.
+
+The status bar and periodic log use full rates from the same high-resolution worker timer as the final result. Avg divides the completed flip count by elapsed milliseconds. Live starts with that average and then weights each fresh interval by 20% and the previous live rate by 80%. Workers report in batches. Live may fluctuate as batches finish.
+
+Rates appear after 500 ms or when the run finishes. After completion, the final average replaces the live readings. A short run can finish before any intermediate rate appears. Subsecond runs show elapsed milliseconds.
+
+The full flip count and full rate are accompanied by a shorter number with up to three digits. Coinflip chooses the smallest unit that fits after rounding. For instance, 1,683,633,600,000 flips appear as 2 trillion flips. At 16,836,336,000,000 flips the summary reads 17 trillion. Grouping commas do not count as digits.
+
+The maximum estimate is calculated from the plan before workers start. The elapsed time covers worker release through the last worker finishing. The estimate and screen updates after completion are excluded.
 
 The log only keeps what is currently visible in the log window. The Analyse button analyses the current visible log only.
 
@@ -277,7 +286,7 @@ Saved and appended text sections include a header with time and version:
 
 ```text
 ============================================================
-Saved 2026-05-10 19:00:00  |  Version 1.12.xxxx.xxxxx
+Saved 2026-05-10 19:00:00  |  Version 1.18.xxxx.xxxxx
 ============================================================
 ```
 
@@ -285,7 +294,7 @@ or:
 
 ```text
 ============================================================
-Appended 2026-05-10 19:00:00  |  Version 1.12.xxxx.xxxxx
+Appended 2026-05-10 19:00:00  |  Version 1.18.xxxx.xxxxx
 ============================================================
 ```
 
@@ -361,19 +370,11 @@ Right-click in the analysis text can copy selected lines, or the whole summary i
 
 ## 15. Understanding Accuracy and Expected Max
 
-The log shows an expected maximum sigma range for the planned number of samples. Example:
+Head counts and rates display as whole numbers. Standard deviations and sigma multiples display with two decimal places. A head count is an integer. With 350,757 flips, the midpoint is 175,378 and a half. The display drops the half only after finding the absolute deviation, so either nearest count displays as zero. A maximum deviation of 1,717 and a half displays as 1,717. The exact file, threshold checks and statistics retain that half.
 
-```text
-expected max 5.72s (5.44..6.11s)
-```
+Results below one percent also show parts per million (ppm). Expected ranges are given in heads. The symbol σ identifies standard deviations. Older logs used s. Analyse reconstructs the half-step from the flip count and recomputes the expected range from the plan. It can also read the older decimal logs. Fit reports mean absolute error in sigma units to two decimal places.
 
-The final result might be:
-
-```text
-Result: max 1695 heads | 0.483% | 5.72s
-```
-
-The Analyse report compares observed max sigma with expected max sigma:
+The Analyse report compares observed and expected maximum sigma.
 
 - low fit error means the observed maximum was close to the expected max
 - `in range` counts how many runs were inside the expected range
@@ -385,12 +386,12 @@ This is a rough run-level check, not a proof that two methods are identical. Use
 For fair comparisons:
 
 - Keep workload settings identical.
-- Keep thread policy identical.
+- Keep worker policy identical.
 - Keep output file off unless you are testing file-output cost.
 - Compare graph selected and not selected with the same model.
 - Run each model several times.
 - Use Analyse averages, not a single run, when possible.
-- Be careful with runs that complete in `0s`; timer resolution and CPU boost can dominate.
+- Compare the elapsed milliseconds. Timing runs from the worker start signal to the last worker finishing. It includes writing full buffers and excludes the final file close and UI refresh.
 - Do not change settings during a run.
 
 Bit-exact runs are much slower than binomial runs because bit-exact mode generates and counts individual random bits.
@@ -399,7 +400,7 @@ Binomial methods can be billions of `cf/ms` because they sample heads directly r
 
 ## 17. Loaded Data Files
 
-`Load data...` loads a raw `.data` file created by `Save output file` and redraws the plot from that file.
+`Load data...` loads an exact `.cfdata` or legacy `.data` file created by `Save output file` and redraws the plot from that file.
 
 This does not load a Run Log. Use the Run Log `Load` button for text logs.
 
@@ -431,9 +432,9 @@ Small differences can happen due to Windows scheduling, CPU boost, timer resolut
 
 That is expected. Binomial mode samples the number of heads directly. Bit-exact mode performs flip-by-flip bit generation and counting.
 
-### A `.data` file looks unreadable in a text editor
+### A saved deviation file looks unreadable in a text editor
 
-That is expected. `.data` files are raw binary deviation files, not text logs.
+Both formats are binary. Use Load data to inspect them.
 
 ### Analyse says no complete runs were found
 
@@ -449,7 +450,7 @@ The installer is configured to close Coinflip during install, repair, reinstall,
 
 ## 20. Privacy
 
-Coinflip does not send data to networked services. Saved logs, analysis summaries, and `.data` files remain local unless the user moves or shares them.
+Coinflip does not send data to networked services. Saved logs, analysis summaries, and deviation files remain local unless the user moves or shares them.
 
 ## 21. Installed Files
 

@@ -2,7 +2,9 @@
 
 The Coinflip application source code is licensed under the MIT License. Third-party material included with the project is listed below.
 
-Included third-party asset:
+## Statistical random generators
+
+The Bit-Exact implementation uses the public-domain algorithms [xoshiro256++ 1.0](https://prng.di.unimi.it/xoshiro256plusplus.c) by David Blackman and Sebastiano Vigna, including the jump constants, and [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna. Coinflip implements these algorithms in PureBasic and inline x64 assembly.
 
 ## Noto Emoji Coin Icon
 
