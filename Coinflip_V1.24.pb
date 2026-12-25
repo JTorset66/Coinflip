@@ -32,7 +32,7 @@
 ; =============================================================================
 ; Constants
 ; =============================================================================
-#AppVersion$     = "1.24.2612.35561"
+#AppVersion$     = "1.24.2612.35572"
 #ProgramVersion$ = "V" + #AppVersion$
 #PI_D            = 3.1415926535897931
 
@@ -3538,6 +3538,7 @@ Global Dim gCommitEditOldProc.i(#G_Count - 1)
 Global monitorDpi.i = 96, fitWindow.i = #True, titlePixels.i
 Global virtualScale.d = 1.125, dpiForWindowFn.i
 Global chromeHot.i = -1, chromeReady.i
+Global restoredFrameDepth.i
 #BAR_PROC = "Coinflip.BarProc"
 #BAR_ID = "Coinflip.BarId"
 
@@ -3690,6 +3691,21 @@ Procedure.i IsMaximizePoint(x.i, y.i)
   ProcedureReturn #False
 EndProcedure
 
+; The title covers the restored top edge. Keep that edge draggable for
+; resizing, leaving the centre of even a small caption button clickable.
+Procedure.i TopResizeHit(hwnd.i, packed.i)
+  Protected bounds.RECT
+  Protected x.w = packed & $FFFF, y.w = (packed >> 16) & $FFFF
+  Protected depth.i = MinIntValue(restoredFrameDepth, titlePixels / 3)
+  If depth <= 0 Or IsZoomed_(hwnd) Or Not GetWindowRect_(hwnd, @bounds) : ProcedureReturn 0 : EndIf
+  If y < bounds\top Or y >= bounds\top + depth Or x < bounds\left Or x >= bounds\right
+    ProcedureReturn 0
+  EndIf
+  If x < bounds\left + restoredFrameDepth + depth : ProcedureReturn #HTTOPLEFT : EndIf
+  If x >= bounds\right - restoredFrameDepth - depth : ProcedureReturn #HTTOPRIGHT : EndIf
+  ProcedureReturn #HTTOP
+EndProcedure
+
 Procedure.i MainWinCB(hWnd.i, uMsg.i, wParam.i, lParam.i)
   Protected *rect.RECT, oldTop.i, oldBottom.i, cursor.POINT
   Static maximizePressed.i
@@ -3698,17 +3714,24 @@ Procedure.i MainWinCB(hWnd.i, uMsg.i, wParam.i, lParam.i)
   If hWnd <> WindowID(#WinMain) : ProcedureReturn #PB_ProcessPureBasicEvents : EndIf
   Select uMsg
     Case #WM_NCCALCSIZE
-      ; Retain the native frame thickness on every side, including when
-      ; maximized. Only the standard caption is replaced.
-      If wParam And lParam
+      ; Let Windows size the sides and bottom. A maximized frame extends
+      ; above the work area. On restore or Snap, paint up to the top edge.
+      If lParam
         *rect = lParam
         oldTop = *rect\top
         oldBottom = *rect\bottom
         DefWindowProc_(hWnd, uMsg, wParam, lParam)
-        *rect\top = oldTop + (oldBottom - *rect\bottom)
+        *rect\top = oldTop
+        If IsZoomed_(hWnd)
+          *rect\top + (oldBottom - *rect\bottom)
+        ElseIf Not IsIconic_(hWnd)
+          restoredFrameDepth = MaxIntValue(0, oldBottom - *rect\bottom)
+        EndIf
         ProcedureReturn 0
       EndIf
     Case #WM_NCHITTEST
+      Protected edge.i = TopResizeHit(hWnd, lParam)
+      If edge : ProcedureReturn edge : EndIf
       ; Signed coordinates also work to the left of the primary display.
       cursor\x = (lParam & $FFFF)
       cursor\y = (lParam >> 16) & $FFFF
@@ -6934,6 +6957,9 @@ Procedure.i BarWindowProc(hwnd.i, msg.i, wp.i, lp.i)
     ; Keep the real button for keyboard focus and accessibility. Route the
     ; pointer to the frame so Windows can offer its native snap menu.
     ProcedureReturn #HTTRANSPARENT
+  ElseIf msg = #WM_NCHITTEST And (id = #G_Minimize Or id = #G_CloseMain)
+    ; The top edge continues across both buttons.
+    If TopResizeHit(WindowID(#WinMain), lp) : ProcedureReturn #HTTRANSPARENT : EndIf
   ElseIf id = #G_TitleBar
     ProcedureReturn CallWindowProc_(old, hwnd, msg, wp, lp)
   Else

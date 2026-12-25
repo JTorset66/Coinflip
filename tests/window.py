@@ -52,6 +52,39 @@ Next
 SetPalette(#THEME_LAST + 1)
 If gTheme <> 0 Or uiAccent <> RGB(0,105,108) : End 8 : EndIf
 
+; A restored or snapped window must not reserve a blank strip above
+; its title. The resize grip spans the buttons without obscuring them.
+Procedure.i FrameHit(hwnd.i, x.i, y.i)
+  ProcedureReturn SendMessage_(hwnd, #WM_NCHITTEST, 0, ((y & $FFFF) << 16) | (x & $FFFF))
+EndProcedure
+
+Procedure CheckRestoredFrame()
+  Protected hwnd.i = WindowID(#WinMain), win.RECT, bar.RECT, btn.RECT
+  Protected mid.i, id.i, x.i, y.i, child.i
+  GetWindowRect_(hwnd, @win)
+  GetWindowRect_(GadgetID(#G_TitleBar), @bar)
+  If IsZoomed_(hwnd) Or bar\top <> win\top : End 17 : EndIf
+  mid = (win\left + win\right) / 2
+  If FrameHit(hwnd, mid, win\top + 1) <> #HTTOP : End 18 : EndIf
+  If FrameHit(hwnd, bar\left + 1, win\top + 1) <> #HTTOPLEFT : End 19 : EndIf
+  If FrameHit(hwnd, bar\right - 2, win\top + 1) <> #HTTOPRIGHT : End 20 : EndIf
+  If FrameHit(hwnd, mid, win\top + titlePixels / 2) <> #HTCAPTION : End 21 : EndIf
+  For id = #G_Minimize To #G_CloseMain
+    child = GadgetID(id)
+    GetWindowRect_(child, @btn)
+    x = (btn\left + btn\right) / 2
+    y = (btn\top + btn\bottom) / 2
+    If FrameHit(child, x, win\top + 1) <> #HTTRANSPARENT : End 22 : EndIf
+    If FrameHit(hwnd, x, win\top + 1) <> #HTTOP : End 23 : EndIf
+    If id = #G_Maximize
+      If FrameHit(hwnd, x, y) <> #HTMAXBUTTON : End 24 : EndIf
+    ElseIf FrameHit(child, x, y) <> #HTCLIENT
+      End 25
+    EndIf
+  Next
+EndProcedure
+CheckRestoredFrame()
+
 ; Probe the actual Win32 callback on a scaled button, including both edges.
 For dpi = 96 To 192 Step 48
   For zoom = 50 To 150 Step 25
@@ -85,7 +118,7 @@ def main():
         palettes = [row.split()[2:] for row in rows if row.startswith("Theme ")]
         assert len(palettes) == 6 and all(len(set(column)) == 6 for column in zip(*palettes)), rows
         assert rows[-1] == "Snap 30", rows
-        print("Six palettes, settings, unchanged data and 30 Snap hit tests passed.")
+        print("Restored title, resize edges, caption buttons, six palettes, settings and 30 Snap hit tests passed.")
 
 
 if __name__ == "__main__":
