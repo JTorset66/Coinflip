@@ -4,7 +4,7 @@ Coinflip source uses the [MIT licence](LICENSE).
 
 ## Public-domain generators
 
-PureBasic and inline x64 implementations of [xoshiro256++ 1.0](https://prng.di.unimi.it/xoshiro256plusplus.c), including jump constants, by David Blackman and Sebastiano Vigna, and [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna.
+PureBasic and inline x64 implementations of [xoroshiro128++ 1.0](https://prng.di.unimi.it/xoroshiro128plusplus.c) and [xoshiro256++ 1.0](https://prng.di.unimi.it/xoshiro256plusplus.c), including jump constants, by David Blackman and Sebastiano Vigna, and [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna.
 
 ## Windows and installer icon
 

@@ -1,4 +1,4 @@
-COINFLIP  |  USER MANUAL  |  V1.24
+COINFLIP  |  USER MANUAL  |  V1.25
 
 Why I made Coinflip
 -------------------
@@ -20,9 +20,9 @@ Open Help > 350,757 flips study (PDF) for the paper.
 
 Run one sample
 --------------
-Leave Flips per sample at 350,757. Choose Total coin flips and enter 350,757. Check that Samples shows 1. Select Binomial and BTPE exact, then press Start.
+Leave Flips per sample at 350,757. Choose Total coin flips and enter 350,757. Check that Samples shows 1. Leave Binomial and BTPE x64 assembly selected, then press Start.
 
-One sample gives one heads count. A run contains all the samples you request. The maximum is the largest distance from halfway in either direction. With an odd number of flips, a displayed distance of 42 means 42.5. Calculations and .cfdata keep the half step.
+One sample gives one heads count. A run contains all the samples you request. The maximum is the largest distance from halfway in either direction. With an odd number of flips, a displayed distance of 42 means 42.5. Calculations, .cfcomp, .cf16 and .cfdata keep the half step.
 
 Plan a run
 ----------
@@ -39,27 +39,42 @@ Choose settings before starting. Stop keeps completed samples. Reset stops the r
 Sampler and Method
 ------------------
 Binomial draws a heads count directly.
-  BTPE exact [5] is the default. It uses BTRD for 60 flips or fewer.
+  BTPE x64 assembly [5] is the default. It speeds up the most frequent steps.
+  BTPE exact is the PureBasic version. Both use BTRD for 60 flips or fewer.
   BTRD exact and CPython exact (BG + BTRS) are alternatives.
   CLT approximation sums K uniform draws per sample. It can miss rare events.
 
 Bit-Exact generates one bit per flip.
   xoshiro256++ is the faster, repeatable method.
-  Buffered RandomData uses the older random byte source.
+  Buffered RandomData fills a byte buffer before counting the bits.
 
 Method and Live graph remember your last choice for each sampler until Reset or exit. For Bit-Exact, Kernel > Auto-detect checks Windows and the processor. Available paths are SWAR, POPCNT, AVX, AVX2 and AVX-512. The log identifies any fallback.
 
+Sampler limits
+
+The sampler panel shows an upper bound on the distance from halfway. Coinflip warns you if the selected method cannot reach your threshold. For 10,000 flips, BTPE can reach 507 heads from halfway. A threshold of 1,800 is out of range. Use Bit-Exact to count the flips individually.
+
+For 350,757 flips both BTPE methods can reach 2,658 in either direction. This was checked with chosen inputs. A normal speed test cannot measure how often such a rare result occurs.
+
 CLT accuracy
 ------------
-CLT draws (K) defaults to 28,000. At 350,757 flips and threshold 2,658, the estimated hit probability is about 1% below the fair binomial probability. This applies to that one threshold. More draws cost time. For rare events use BTPE exact or Bit-Exact.
+CLT uses 32 uniform draws per sample by default. The settings show the largest possible distance as you change K. At 350,757 flips and K = 32 the limit is 2,901 heads.
 
-Before rounding, CLT is limited to √(3K) standard deviations. At K = 24 the largest displayed distance for 350,757 flips is 2,512. A threshold of 2,658 is unreachable. The settings show the limit as you edit K. A reachable result may still be much too rare. The fair-coin lines remain a reference for CLT.
+A distance of 2,658 or more is possible, but the CLT model makes it about 3 trillion times less likely than a fair coin does. At K = 28,000 the estimate is about 1% low for this threshold. For rare events use BTPE or Bit-Exact. The fair-coin figures are for comparison.
 
 Workers and seeds
 -----------------
 Automatic by sampler uses the logical processor count L. On a 24-processor PC this gives 24 workers for xoshiro256++, 240 for Buffered RandomData (10L) and 576 for Binomial (L²). The limit is 4,096. Logical CPUs, Logical CPUs squared, 1,024 and Custom stay selected when you change methods.
 
-Use Run > Simulation seed to replay a fixed run. Keep the method, K, workload and workers the same. Enter 0 to 9,223,372,036,854,775,807 or auto for a fresh seed. Blank or Cancel keeps the setting. Reset restores auto. Buffered RandomData cannot replay a seed. Timed totals and the order of file batches can vary.
+In Advanced simulation settings, click Seed or Simulation Seed beside Run by. Run > Simulation seed opens the same window. Choose an option and press Apply.
+
+  Auto seed      Coinflip picks a new seed each run. Reset returns to Auto.
+  Random seed    Generates a number you can see and reuse. Click again for another.
+  Manual entry   Type or paste a value from 0 to 9,223,372,036,854,775,807.
+
+Cancel keeps your previous choice. The log shows the seed used for each run.
+
+To replay a run, keep the same program version, method, seed, worker count, flips per sample, K and fixed sample count. Each method repeats its own sequence per worker, including Buffered RandomData. Different methods can give different results. Timed totals and the order of saved batches may vary.
 
 Limits   Flips per sample up to 2,147,483,647. Batch size 1–65,535. K 1–1,000,000. Output buffer 1–2,048 MiB. Coinflip checks memory and totals before starting.
 
@@ -67,21 +82,63 @@ Speed and time
 --------------
 Test speed takes two seconds with your graph setting and file saving off. It estimates the time for a fixed total or the work for a timed run. You can start without it. “No disk” excludes writing time.
 
-Coinflip learns from successful runs of at least 30 seconds, including manual stops. Start a matching long run within ten minutes of a speed test to improve the correction. Matching includes method, K or kernel, workers, sample size, graph, batch and output settings. Standard graph-on BTPE and xoshiro256++ start with measured corrections on the Ryzen AI 9 HX 370. Other setups use local measurements.
+Coinflip learns from successful runs of at least 30 seconds, including manual stops. Start a matching long run within ten minutes of a speed test to improve the correction. Matching includes method, K or kernel, workers, sample size, graph, batch and output settings. Standard graph-on PureBasic BTPE and xoshiro256++ start with measured corrections on the Ryzen AI 9 HX 370. Other setups use local measurements.
 
-The timer covers worker execution. It excludes setup, final file closing and the fair-coin calculation. Avg covers the run so far. Live gives the newest reading 20% weight. Batches cause fluctuations. Rate is samples per second. cf/ms is flips per millisecond, equivalent flips for Binomial. Short counts are rounded to at most three digits. The full counts retain their precision.
+The timer covers worker execution. It excludes setup, final file closing and the fair-coin calculation. Avg covers the run so far. Live gives the newest reading 20% weight. Batches cause fluctuations. Rate is samples per second. cf/ms is flips per millisecond, equivalent flips for Binomial. Short counts and rates use up to three significant digits, for example 1.68 trillion, 16.8 trillion or 168 trillion. Trailing decimal zeros are omitted. Full counts keep their precision.
+
+Compare speeds shows measurements from this PC. Use Show to filter, then choose Sort by and Order. Measured shows local date and time. The fastest cf/ms across the filtered pages is 100%. A method at 50% processes half as many flips per millisecond. Binomial counts equivalent flips. Both lines under cf/ms show the same speed. For example, 3,029,267,811 appears above 3.03 billion. The log also shows samples/s.
+
+Click × to remove one row. Empty list asks before clearing all pages and filters. Undo and Redo work until you close the window. Changes are saved immediately. Removing rows keeps the run log and learned time estimates. A new measurement can add a row again.
+
+Choose Speed tests, Short runs or Sustained rates to compare like with like. Coinflip keeps the latest short run and test per setting. Sustained rates are weighted averages from runs of at least 30 seconds. Check the flip count, workers, graph and file settings before drawing conclusions.
 
 Graph and files
 ---------------
-Live graph starts on with example data. The previous graph and statistics fade until the first new batch arrives. With Live graph off, the last graph stays visible and the log reports the new run.
+Live graph starts on with example data. The previous graph and statistics fade until the first new batch arrives. With Live graph off, the graph stays faded. Coinflip counts the distances as it runs and updates the graph and statistics once at the end, even after Stop. Tick Live graph to restore full colour.
 
 The curve uses the mean and SD of the distances. Shading spans one SD each side of the mean. Blue marks the maximum and orange the threshold. At or above counts both directions, including ties. Change Threshold after a run to recount. Enter 0–65,535. The last bin includes larger distances. The full maximum is retained.
 
-Save sample data writes one distance per sample. Check the proposed name in Documents and the file size. Timed sizes are estimates. Coinflip reserves 64 MiB from the free space available at the start. Other disk use may cause an earlier stop. A temporary file is checked before replacement. If the rename fails, see the recovery path in the log.
+Save sample data is off by default. The dropdown shows the format. Compare the sizes under If saved. A ~ means the size is estimated. Click the panel to read about that format. When saving is on, Browse selects the file and Size / limit shows the folder, file system, free space and safe sample count.
 
-Load data reads binary samples without changing the next output name. Both formats are little-endian.
-  .cfdata   CFDATA1, a zero byte and an eight-byte flip count. Divide each following four-byte value by two.
-  .data     Legacy unsigned two-byte values, no header. The midpoint is rounded down before subtraction and distances are capped at 65,535. The graph can differ from live results.
+The saved value is the distance from halfway. It does not say whether heads or tails led. Lossless files let you recheck the same distances and counts later. Saving does not improve the simulation itself.
+
+  .cfcomp   Default. Coinflip uses flips per sample and run length to choose fixed or adaptive packing. In adaptive mode it tests two ways to store each group of up to 1,024 values and keeps the smaller one. Older .cfcomp and .cfpack files still open.
+  .cf16     Usually one 16-bit word per distance. Larger values use extra bytes. No clipping.
+  .cfdata   Four bytes per distance. Use this exact format with older versions.
+  .data     The simplest file to read. Each sample uses two bytes. There is no header or compression. Open it in Coinflip with Load data or read any value directly.
+
+With an even number of flips, .data stores every deviation through 65,535 exactly. At 350,757 flips, halfway is 175,378.5. The two nearest results are both half a head away. The .data format counts from 175,378 and saves 0 and 1. Keep .cfcomp for this sample size if you want the exact distances.
+
+A run of 115,200,000 samples at this setting took 129 MiB with .cfcomp, 220 MiB with .cf16 and 439 MiB with .cfdata. Allow space for the largest possible file. Adaptive blocks can use the full bit width plus a byte per block. For .cf16 the check allows six bytes per sample whenever an extended value is possible.
+
+Coinflip uses the smaller of the single-file limit and your available space after a reserve of 5% of volume capacity, with a minimum of 64 MiB and a maximum of 8 GiB. An existing file must fit alongside its replacement. Network shares and unverified file systems are blocked.
+
+You get a warning at 1 GiB, above one quarter of the allowance or when a timed size is unknown. Oversized plans are blocked. A timed run may stop at the file limit. Space is checked again at least every 8 MiB. If a write fails, the previous file stays in place. If renaming fails, the log gives the recovery path.
+
+Load data opens a binary file without changing the next output name. All formats use little-endian byte order. In .cf16, skip the 24-byte header. Read unsigned 16-bit words. A word of 65,535 means the following four bytes hold the value. Add 0.5 for odd flip counts. In .cfdata, skip 16 bytes and divide each unsigned four-byte value by two.
+
+Reading .data
+-------------
+
+Each pair of bytes is one unsigned 16-bit number, low byte first. For example, the hex bytes 2A 00 give 42 and 00 01 give 256. The sample count is the file size in bytes divided by two. Keep the run log for the number of flips per sample.
+
+You can read sample 1,000 without reading the first 999. This Python example starts at byte offset 1,998. Change the filename and sample number as needed.
+
+import struct
+sample = 1000
+with open("Coinflip.data", "rb") as f:
+    f.seek(2 * (sample - 1))
+    print(struct.unpack("<H", f.read(2))[0])
+
+How far does .data go?
+
+For even sample sizes through 131,070 flips, every possible result fits, including all heads. For larger samples the file stores any distance above 65,535 as 65,535. With even flip counts the log tells you whether every deviation was saved exactly.
+
+Even at 100 million flips per sample, the chance of exceeding the limit is less than one in two trillion over five billion years at one billion samples per second. Under this independent fair-coin model, 100,873,860 is the largest even number of flips per sample that keeps the risk below one in a trillion. The example is theoretical.
+
+Typical single-file limits
+
+FAT32 allows 4 GiB minus one byte. NTFS with 4 KiB clusters and Linux ext4 with 4 KiB blocks and extents allow about 16 TiB. Linux Btrfs and Apple APFS or HFS+ have limits around 8 EiB. The folder, driver, quota and free space can reduce these figures. This Windows build checks the local volume reported by Windows. On a virtual disk, check the host drive as well.
 
 Read the log
 ------------
@@ -96,7 +153,17 @@ Example   I stopped after 169,653,829,471 samples. The largest distance was 2,10
   Percentile       About 82% finish at or below it. Both comparisons include ties.
   Middle 90%       The displayed maximum is usually between 1,991 and 2,159.
   Threshold 2,658  About 1 in 21 million runs this size has a hit.
-  Average wait     About 493 years at 229,373,658 samples/s. Actual waits vary.
+  Fair-coin wait   About 493 years on average at 229,373,658 samples/s.
+
+At 376,203,518 samples/s the same threshold gives a shorter wait. For 115,200,000,000 samples of 350,757 flips each, the fair-coin figures are
+
+  Per sample                      1 in 3.566 quintillion
+  At least once in the run        1 in 30.96 million
+  Average wait                    300 years
+  Time for a 50% chance           208 years
+  Probability within 300 years    63.2%
+
+The chance per sample stays the same. A faster computer fits more samples into the same time. A hit may come much earlier or much later than the average.
 
 These comparisons assume a sample count fixed in advance. Stopping because of an unusual result changes the question.
 
@@ -112,9 +179,11 @@ Window and storage
 ------------------
 Coinflip opens maximized. View > Fit to window follows the monitor and available space. Turn it off for fixed zoom and scrollbars. On Windows 11 hover over Maximize or Restore for Snap, or press Win+Z. Double-click the title to maximize or restore.
 
-Alt+R or F10 opens Run. Alt+V opens View, Alt+T Theme and Alt+H Help. Theme offers Teal, Sky blue, Sage, Lavender, Rose and Peach. Colours can change during a run.
+The wheel scrolls the window. Over the run log it scrolls the log first. At the top or bottom, scrolling continues in the window if there is room. Use Shift + wheel to scroll sideways. To change a dropdown, click it and then click a row. Scrolling closes the list without changing your choice.
 
-View, Fit, Theme and both Append settings are saved locally. To clear learned speeds, close Coinflip and delete %LOCALAPPDATA%\Coinflip\speed-v1.tsv. Results stay on this PC. Logs include system details. Save what you need before closing, updating or uninstalling.
+Alt+R or F10 opens Run. Alt+V opens View, Alt+T Theme and Alt+H Help. Choose Windows (follow system) to switch between light and dark with Windows. Windows Light and Windows Dark keep the brightness you choose. All three follow the Windows accent colour. A Windows contrast theme takes priority. Teal, Sky blue, Sage, Lavender, Rose and Peach stay fixed.
+
+View, Fit, Theme and both Append settings are saved locally. To clear the stored comparisons and learned speeds, close Coinflip and delete %LOCALAPPDATA%\Coinflip\speed-v1.tsv. Results stay on this PC. Logs include system details. Save what you need before closing, updating or uninstalling.
 
 Setup normally uses Program Files\Coinflip and creates a desktop shortcut. Help opens this manual, README.txt, LICENSE.txt, THIRD_PARTY_NOTICES.txt and the study PDF. The paper needs a PDF reader.
 
@@ -124,7 +193,7 @@ For n flips and k heads, P(k) = C(n,k)/2^n. Distance D = |k − n/2|. Coinflip s
 
 For one-sample hit probability p and m independent samples, the chance of at least one hit is 1 − (1 − p)^m [3]. The distribution of the maximum gives its 5th and 95th percentiles. Summing the chances of reaching successive distance steps, including the initial half step for odd n, gives the mean maximum. Very small chances may appear as upper bounds.
 
-The opening estimate uses a two-sided normal approximation [4]. Final comparisons use binomial probabilities. For p > 0 the mean wait is 1/p samples [6], divided by samples per second for time. An impossible threshold has no finite wait.
+The opening estimate uses a two-sided normal approximation [4]. Final comparisons use binomial probabilities. For p > 0 the mean wait is 1/p samples [6], divided by samples per second for time. For 0 < p < 1, round log(0.5)/log(1 − p) up to the next whole sample for a 50% chance. For p = 1, the first sample is a hit. An impossible threshold has no finite wait. The last line uses the rounded time shown in the log, with a one-second minimum.
 
 References
 ----------

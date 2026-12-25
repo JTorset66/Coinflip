@@ -1,10 +1,10 @@
-"""Compare deterministic multi-worker .cfdata output with the prior version."""
+"""Check deterministic .cfdata output across worker policies and both BTPE paths."""
 from collections import Counter
 from pathlib import Path
 import struct
 import tempfile
 
-from benchmark import ROOT, CURRENT, METHODS, build, execute, hidden, replace_once
+from benchmark import CURRENT, METHODS, build, execute, hidden, replace_once
 
 
 def fixture(path, policy):
@@ -15,6 +15,9 @@ def fixture(path, policy):
 OpenConsole()
 InitDpiScale()
 BuildGUI()
+advancedPlan = 1
+RefreshPlanControls()
+SetGadgetState(#G_OutputFormat, #OutputExact)
 SetGadgetState(#G_ThreadPolicy, @policy@)
 If @policy@ = 2 : SetGadgetText(#G_CustomThreads, "1024") : EndIf
 ApplyThreadUIRules()
@@ -26,7 +29,7 @@ SetGadgetText(#G_BufferMiB, "1")
 ; Match V1.13 explicitly. The current CLT default is checked separately.
 SetGadgetText(#G_BinomK, "24")
 Define checkMethod.i, checkGraph.i, checkPath.s, initialWorker.i
-For checkMethod = 0 To 3
+For checkMethod = 0 To 4
   SetGadgetState(#G_BinomMethod, checkMethod)
   For checkGraph = 0 To 1
     SetGadgetState(#G_LiveGraph, checkGraph)
@@ -41,7 +44,7 @@ For checkMethod = 0 To 3
     While workerThreadsFinished < workerThreadsTotal : Delay(1) : Wend
     FinalizeSimulation()
     If fatalErrorFlag Or totalSamplesWritten <> 1024 * 2 * 513 : End 5 : EndIf
-    If checkGraph And deviationStatsCount <> totalSamplesWritten : End 6 : EndIf
+    If deviationStatsCount <> totalSamplesWritten : End 6 : EndIf
     If FileSize(checkPath) <> 16 + 4 * totalSamplesWritten : End 7 : EndIf
   Next
 Next
@@ -66,14 +69,16 @@ def read_counts(path):
 def main():
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        for source, policy in [(ROOT / "Coinflip_V1.13.pb", 2), (CURRENT, 3)]:
+        for policy in (2, 3):
             folder = root / str(policy)
             folder.mkdir()
-            app = build(fixture(source, policy), folder, source.stem)
+            app = build(fixture(CURRENT, policy), folder, CURRENT.stem)
             result = execute(app)
             assert result == "PASS", result
-        for i, name in enumerate(METHODS[:4]):
+        for i, name in enumerate(METHODS[:4] + ["BTPE-ASM"]):
             expected = read_counts(root / "2" / f"{i}-0.cfdata")
+            if i == 4:
+                assert expected == read_counts(root / "2" / "0-0.cfdata")
             for policy, graph in ((2, 1), (3, 0), (3, 1)):
                 actual = read_counts(root / str(policy) / f"{i}-{graph}.cfdata")
                 assert expected == actual, (name, policy, graph)

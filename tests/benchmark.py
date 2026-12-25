@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = ROOT / "Coinflip_V1.24.pb"
-METHODS = ["BTPE", "BTRD", "CLT", "CPython", "Bit"]
+CURRENT = ROOT / "Coinflip_V1.25.pb"
+METHODS = ["BTPE", "BTRD", "CLT", "CPython", "Bit", "BTPE-ASM"]
 
 
 def replace_once(source, before, after):
@@ -75,6 +75,7 @@ Define methodId.i = Val(ProgramParameter(0))
 If methodId = 4
   SetGadgetState(#G_SamplerMode, 0)
 Else
+  If methodId = 5 : methodId = 4 : EndIf  ; Keep the original Bit benchmark ID.
   SetGadgetState(#G_BinomMethod, methodId)
 EndIf
 If Val(ProgramParameter(2)) > 0

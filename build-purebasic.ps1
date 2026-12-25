@@ -1,5 +1,5 @@
 param(
-    [string]$Source = ".\Coinflip_V1.24.pb",
+    [string]$Source = ".\Coinflip_V1.25.pb",
     [string]$OutputDir = ".\build",
     [string]$CertificateThumbprint,
     [string]$TimestampUrl
@@ -81,7 +81,7 @@ function Update-PureBasicAppVersion {
     $now = Get-Date
     $monthStart = Get-Date -Year $now.Year -Month $now.Month -Day 1 -Hour 0 -Minute 0 -Second 0
     $minutesSinceMonthStart = [int][Math]::Floor(($now - $monthStart).TotalMinutes)
-    $appVersion = "1.24.{0}.{1:D5}" -f $now.ToString("yyMM"), $minutesSinceMonthStart
+    $appVersion = "1.25.{0}.{1:D5}" -f $now.ToString("yyMM"), $minutesSinceMonthStart
 
     $content = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
     $versionPattern = '(?m)^#AppVersion\$\s*=\s*"[^"]*"'
@@ -91,7 +91,9 @@ function Update-PureBasicAppVersion {
     }
 
     $updated = [regex]::Replace($content, $versionPattern, '#AppVersion$     = "' + $appVersion + '"', 1)
-    Set-Content -LiteralPath $Path -Value $updated -NoNewline -Encoding UTF8
+    # PureBasic detects UTF-8 by its byte order mark. PowerShell 7 omits
+    # that mark by default, unlike Windows PowerShell and the test compiler.
+    [System.IO.File]::WriteAllText($Path, $updated, [System.Text.UTF8Encoding]::new($true))
 
     return $appVersion
 }

@@ -43,13 +43,24 @@ OpenConsole()
 InitDpiScale()
 BuildGUI()
 SetGadgetText(#G_Runs, "2000")
-If ProgramParameter(0) = "Bit"
-  SetGadgetState(#G_SamplerMode, 0)
-  HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)
-ElseIf ProgramParameter(0) = "CLT"
-  SetGadgetState(#G_BinomMethod, 2)
+Define testMethod.i
+Select ProgramParameter(0)
+  Case "Bit", "Buffered"
+    SetGadgetState(#G_SamplerMode, 0)
+    HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)
+    testMethod = Bool(ProgramParameter(0) = "Buffered")
+  Case "BTPE-ASM" : testMethod = 4
+  Case "BTRD" : testMethod = 1
+  Case "CLT"
+    testMethod = 2
+    SetGadgetText(#G_BinomK, "32")
+  Case "CPython" : testMethod = 3
+EndSelect
+CompilerIf Defined(SelectedSampler, #PB_Procedure)
+  SetGadgetState(#G_BinomMethod, testMethod)
   HandleConfigurationComboChange(#G_BinomMethod, #PB_EventType_Change)
-EndIf
+CompilerEndIf
+selectedRunSeed = 123456789
 SetGadgetState(#G_LiveGraph, 1)
 ApplyPlotUIRules()
 CompilerIf Defined(CloseTextViewer, #PB_Procedure)
@@ -57,6 +68,11 @@ CompilerIf Defined(CloseTextViewer, #PB_Procedure)
 CompilerEndIf
 StartSimulation()
 If Not simulationIsRunning : End 2 : EndIf
+CompilerIf Defined(SelectedSampler, #PB_Procedure)
+  If configuredSamplerMode <> SelectedSampler() : End 6 : EndIf
+  If configuredSamplerMode = #MODE_BINOMIAL And configuredBinomialMethod <> testMethod : End 7 : EndIf
+  If ProgramParameter(0) = "CLT" And configuredBinomialCltK <> 32 : End 8 : EndIf
+CompilerEndIf
 monitorThread = CreateThread(@Ping(), WindowID(#WinMain))
 ''' + "\nDefine ev.i\n" + src.split("\nDefine ev.i\n")[1].split("\nForEver\n\nShutdownWorkerPool()")[0] + r'''
   If simulationIsRunning = 0 : Break : EndIf
@@ -79,12 +95,13 @@ CloseWindow(#WinMain)
 def main():
     import sys
     with TemporaryDirectory() as folder:
-        paths = [CURRENT]
+        paths = [Path(sys.argv[sys.argv.index("--source") + 1]) if "--source" in sys.argv else CURRENT]
         if "--compare" in sys.argv:
             paths.insert(0, ROOT / "Coinflip_V1.23.pb")
         for path in paths:
             exe = build(driver(path), Path(folder), path.stem)
-            for mode in (["BTPE", "Bit", "CLT"] if path == CURRENT else ["BTPE", "Bit"]):
+            methods = ["BTPE-ASM", "BTPE", "BTRD", "CPython", "CLT", "Bit", "Buffered"]
+            for mode in (["BTPE", "Bit"] if path.name == "Coinflip_V1.23.pb" else methods):
                 data = execute(exe, mode, timeout=40).split()
                 workers, ticks, stop, finish, speed = map(int, data[:5])
                 delays = sorted(map(int, data[5:]))

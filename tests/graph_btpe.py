@@ -6,14 +6,15 @@ import statistics
 import struct
 import tempfile
 
-from benchmark import CURRENT, ROOT, build, execute, replace_once
+from benchmark import CURRENT, build, execute, replace_once
 from cpu_paths import driver
 
 
 def graph_driver(source):
     code = replace_once(driver(source), "selectedRunSeed = 81239456", """
 selectedRunSeed = Val(ProgramParameter(3))
-SetGadgetText(#G_Runs, ProgramParameter(4))""")
+SetGadgetText(#G_Runs, ProgramParameter(4))
+SetGadgetState(#G_BinomMethod, Val(ProgramParameter(5)))""")
     return replace_once(code, "StrD(deviationStatsMean,10))",
                         'StrD(deviationStatsMean,10)+" "+StrD(deviationStatsM2 / totalSamplesWritten,10))')
 
@@ -42,32 +43,31 @@ def main():
     timings = {}
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x", newline="") as out:
         folder = Path(tmp)
-        versions = [ROOT / "Coinflip_V1.16.pb", CURRENT]
-        apps = [build(graph_driver(src), folder, src.stem) for src in versions]
+        methods = [('BTPE', 0), ('BTPE-ASM', 4)]
+        app = build(graph_driver(CURRENT), folder, CURRENT.stem)
         writer = csv.writer(out)
-        writer.writerow("trial seed version graph workers samples flips ms max mean variance".split())
+        writer.writerow("trial seed method graph workers samples flips ms max mean variance".split())
         for trial in range(args.repeats):
             seed = 81239456 + 1771 * trial
             peaks, histograms = set(), set()
-            # Rotate which version starts each paired run. Reverse alternate
+            # Rotate which method starts each paired run. Reverse alternate
             # rounds to balance the order of graph-on and graph-off cases.
             cases = [(0, 1), (1, 1), (1, 0), (0, 0)]
             shift = (trial // 2) % len(cases)
             cases = cases[shift:] + cases[:shift]
             for index, graph in (cases[::-1] if trial % 2 else cases):
-                values = execute(apps[index], 1, 5, graph, seed, args.blocks, timeout=600).split()
+                name, method = methods[index]
+                values = execute(app, 1, 5, graph, seed, args.blocks, method, timeout=600).split()
                 workers, samples, flips = map(int, values[:3])
                 ms, peak, mean, variance = map(float, values[4:])
                 assert samples == workers * 10000 * args.blocks and flips == 350757
                 peaks.add(peak)
-                if graph:
-                    data = (folder / "bins").read_bytes()
-                    check_moments(data, samples, peak, mean, variance)
-                    histograms.add(data)
-                name = versions[index].stem
+                data = (folder / "bins").read_bytes()
+                check_moments(data, samples, peak, mean, variance)
+                histograms.add(data)
                 timings.setdefault((name, graph), []).append(ms)
                 writer.writerow([trial, seed, name, graph, workers, samples, flips,
-                                 ms, peak, mean if graph else "", variance if graph else ""])
+                                 ms, peak, mean, variance])
                 out.flush()
             assert len(peaks) == len(histograms) == 1
             print(f"Trial {trial+1} passed at {samples:,} samples", flush=True)

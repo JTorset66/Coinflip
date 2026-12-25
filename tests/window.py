@@ -5,12 +5,25 @@ from tempfile import TemporaryDirectory
 from benchmark import CURRENT, build, execute, hidden, replace_once
 
 
-def driver():
+def driver(simulated=False):
     source = hidden(CURRENT.read_text(encoding="utf-8-sig")).split("\nInitDpiScale()\n")[0]
     # The driver runs under a temporary directory. Never edit the user's settings.
     source = replace_once(source, "Procedure.s ViewPreferencesPath()", """
 Procedure.s ViewPreferencesPath()
   ProcedureReturn GetCurrentDirectory() + "test-view.ini" """.rstrip())
+    if simulated:
+        # Replace only OS reads. Use the real window callback and posted event.
+        source = replace_once(source, "Procedure.i WindowsAppDark()", """
+Global testDark.i, testContrast.i, testAccent.l = RGB(0,106,184)
+Procedure.i WindowsAppDark()
+  ProcedureReturn testDark""")
+        source = replace_once(source, "Procedure.i WindowsContrastMode()", """
+Procedure.i WindowsContrastMode()
+  ProcedureReturn testContrast""")
+        source = replace_once(source, "Procedure.l WindowsAccent()", """
+Procedure.l WindowsAccent()
+  ProcedureReturn testAccent""")
+        source = source.replace("  HideWindow(panelTool\\win, #False)", "  ; Hidden during tests")
     return source + r'''
 OpenConsole()
 InitDpiScale()
@@ -26,6 +39,7 @@ Define zoom.i, dpi.i, fit.i, checks.i
 If gTheme <> 0 Or uiAccent <> RGB(0,105,108) : End 1 : EndIf
 ; A horizontal scrollbar consumes space at the bottom only. The top edge
 ; must stay in place when a snap zone is narrower than the fixed view.
+#WS_HSCROLL = $00100000
 Define scroll.i = GadgetID(#G_MainScroll)
 Define before.POINT, after.POINT
 SetGadgetAttribute(#G_MainScroll, #PB_ScrollArea_InnerWidth, 100)
@@ -38,7 +52,7 @@ SetGadgetText(#G_Log, "Keep this log")
 For theme = #THEME_LAST To 0 Step -1
   ApplyTheme(theme)
   If gTheme <> theme : End 2 : EndIf
-  For item = #Menu_ThemeTeal To #Menu_ThemePeach
+  For item = #Menu_ThemeTeal To #Menu_ThemeWindowsDark
     If Bool(GetMenuItemState(#MENU_THEME, item) <> 0) <> Bool(item = #Menu_ThemeTeal + theme) : End 3 : EndIf
   Next
   If GetGadgetColor(#G_LblSettings, #PB_Gadget_FrontColor) <> uiAccent : End 4 : EndIf
@@ -85,6 +99,39 @@ Procedure CheckRestoredFrame()
 EndProcedure
 CheckRestoredFrame()
 
+; The file-format selector shares a row with the checkbox and lines up
+; with the buffer field. Neither control may intrude on the path below.
+Define panelFormat.i, panelLine.i, summaryLine.s, previewImg.i, available.i, pad.i
+For zoom = 50 To 150 Step 25
+  gViewScalePct = zoom
+  fitWindow = 0
+  ApplyLayout()
+  If GadgetY(#G_SaveToFile) <> GadgetY(#G_OutputFormat) : End 26 : EndIf
+  If GadgetX(#G_SaveToFile) + GadgetWidth(#G_SaveToFile) >= GadgetX(#G_OutputFormat) : End 27 : EndIf
+  If GadgetY(#G_OutputFormat) + GadgetHeight(#G_OutputFormat) > GadgetY(#G_OutputPath) : End 28 : EndIf
+  If Abs(GadgetX(#G_OutputFormat) - GadgetX(#G_BufferMiB)) > 1 : End 29 : EndIf
+  If GadgetX(#G_OutputFormat) + GadgetWidth(#G_OutputFormat) > GadgetX(#G_PanelFile) + GadgetWidth(#G_PanelFile) : End 30 : EndIf
+  For panelFormat = #OutputCompact To #OutputLegacy
+    SetGadgetState(#G_OutputFormat, panelFormat)
+    ApplyOutputFormat()
+    UpdateDerivedInfo()
+    If Not FindString(uiOutputCanvas\text,"If saved") Or GetGadgetState(#G_SaveToFile) : End 31 : EndIf
+    previewImg = CreateImage(#PB_Any,100,100,32)
+    If Not StartDrawing(ImageOutput(previewImg)) : End 32 : EndIf
+    For panelLine=1 To 2
+      summaryLine = StringField(uiOutputCanvas\text,panelLine,#LF$)
+      DrawingFont(FontID(gFontUi))
+      pad = TextHeight("Ag") * 2 / 3
+      available = uiOutputCanvas\w - 3*pad - TextWidth(StringField(summaryLine,1,#TAB$))
+      DrawingFont(FontID(gFontHeading))
+      If TextWidth(StringField(summaryLine,2,#TAB$)) > available : End 33 : EndIf
+    Next
+    StopDrawing()
+    FreeImage(previewImg)
+  Next
+Next
+PrintN("Output format layout passed")
+
 ; Probe the actual Win32 callback on a scaled button, including both edges.
 For dpi = 96 To 192 Step 48
   For zoom = 50 To 150 Step 25
@@ -111,14 +158,90 @@ PrintN("Snap " + Str(checks))
 '''
 
 
+def follow_system():
+    return driver(True).split("For theme = #THEME_LAST")[0] + r'''
+Procedure ConsumeThemeChange(message.i)
+  Protected untilTick.q = ElapsedMilliseconds() + 1500
+  SendMessage_(WindowID(#WinMain), message, 0, 0)
+  If Not themeRefreshPending : End 20 : EndIf
+  Repeat
+    If WaitWindowEvent(10) = #EventRefreshTheme
+      RefreshWindowsTheme()
+      ProcedureReturn
+    EndIf
+  Until ElapsedMilliseconds() > untilTick
+  End 21
+EndProcedure
+
+ApplyTheme(#THEME_WINDOWS)
+If uiDark Or uiContrast : End 22 : EndIf
+OpenCoinTool(#ToolSeed)
+ChooseSeedMode(2)
+SetGadgetText(panelTool\entry,"123456789")
+testDark = 1
+ConsumeThemeChange(#WM_SETTINGCHANGE)
+If Not uiDark Or uiPaper <> RGB(39,39,39) Or uiTitleInk <> uiInk : End 23 : EndIf
+If GetGadgetColor(#G_Log, #PB_Gadget_BackColor) <> uiPaper : End 24 : EndIf
+If GetGadgetText(panelTool\entry) <> "123456789" Or selectedRunSeed <> -1 : End 25 : EndIf
+CloseCoinTool()
+Define oldAccent.l = uiAccent
+testAccent = RGB(230,65,128)
+ConsumeThemeChange($0320)
+If oldAccent = uiAccent Or GetGadgetColor(#G_LblSettings,#PB_Gadget_FrontColor) <> uiAccent : End 26 : EndIf
+Define pass.i
+For pass = 0 To 5
+  testDark = pass % 2
+  testAccent = RGB(pass*51, pass*51, pass*51)
+  ConsumeThemeChange($031A)
+  If uiDark <> testDark Or ContrastRatio(uiAccent,uiWash) < 4.5 Or ContrastRatio(uiAccent,uiPaper) < 4.5 : End 27 : EndIf
+Next
+testContrast = 1
+ConsumeThemeChange(#WM_SYSCOLORCHANGE)
+If uiPaper <> GetSysColor_(#COLOR_WINDOW) Or uiInk <> GetSysColor_(#COLOR_WINDOWTEXT) : End 28 : EndIf
+testDark = 0 : testContrast = 0
+ConsumeThemeChange(#WM_SETTINGCHANGE)
+If uiDark Or uiPaper <> RGB(255,255,255) Or GetGadgetText(#G_Log) <> "Keep this log" : End 29 : EndIf
+If GetGadgetText(#G_Flips) <> savedFlips Or deviationStatsCount <> savedSamples Or workerThreadCount <> savedWorkers : End 30 : EndIf
+SetPalette(0)
+LoadViewPreference()
+If gTheme <> #THEME_WINDOWS : End 31 : EndIf
+; Both pinned brightness levels follow accent changes. They must ignore
+; the system brightness switch, including after a settings reload.
+For theme = #THEME_WINDOWS_LIGHT To #THEME_WINDOWS_DARK
+  testDark = Bool(theme = #THEME_WINDOWS_LIGHT)
+  ApplyTheme(theme)
+  oldAccent = uiAccent
+  testAccent = RGB(110,20+theme*10,22)
+  ConsumeThemeChange(#WM_SETTINGCHANGE)
+  If uiDark = testDark Or uiAccent = oldAccent : End 34 : EndIf
+  SetPalette(0)
+  LoadViewPreference()
+  If gTheme <> theme Or uiDark = testDark : End 35 : EndIf
+  testDark = 1 - testDark
+  ConsumeThemeChange($031A)
+  If uiDark <> testDark : End 36 : EndIf
+Next
+SendMessage_(WindowID(#WinMain), #WM_SETTINGCHANGE, 0, 0)
+ApplyTheme(0)
+RefreshWindowsTheme()
+If gTheme <> 0 Or uiAccent <> RGB(0,105,108) : End 32 : EndIf
+SendMessage_(WindowID(#WinMain), #WM_SETTINGCHANGE, 0, 0)
+If themeRefreshPending : End 33 : EndIf
+CloseWindow(#WinMain)
+PrintN("Follow Windows passed")
+'''
+
+
 def main():
     with TemporaryDirectory() as work:
         result = execute(build(driver(), Path(work), "window"))
         rows = result.splitlines()
         palettes = [row.split()[2:] for row in rows if row.startswith("Theme ")]
-        assert len(palettes) == 6 and all(len(set(column)) == 6 for column in zip(*palettes)), rows
+        assert len(palettes) == 9 and all(len(set(column)) == 6 for column in zip(*palettes[3:])), rows
         assert rows[-1] == "Snap 30", rows
-        print("Restored title, resize edges, caption buttons, six palettes, settings and 30 Snap hit tests passed.")
+        print("Six colour themes, three Windows modes, settings and 30 Snap hit tests passed.")
+        assert execute(build(follow_system(), Path(work), "follow")) == "Follow Windows passed"
+        print("Live Windows light/dark, accent, contrast, seed draft and manual override passed.")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ If ProgramParameter(0) = "layout"
     If GadgetY(#G_PlotCanvas) + GadgetHeight(#G_PlotCanvas) > GadgetY(#G_PanelPlot) + GadgetHeight(#G_PanelPlot) : End 15 : EndIf
     If GadgetWidth(#G_Log) < UiScaleInt(#RIGHT_MIN_W) : End 16 : EndIf
     If GadgetHeight(#G_PlotCanvas) < UiScaleInt(#PLOT_MIN_HEIGHT) : End 17 : EndIf
+    If GadgetWidth(#G_CltLimit) < CaptionWidth(gFontUi, CltLimitText(350757, 32, 2658)) : End 30 : EndIf
     Define choice.i, control.i
     For choice = #PlanTotal To #PlanUntil
       SetGadgetState(#G_PlanMode, choice)
@@ -48,6 +49,10 @@ If ProgramParameter(0) = "layout"
         If GadgetX(control) + GadgetWidth(control) > GadgetX(#G_PanelWork) + GadgetWidth(#G_PanelWork) : End 20 : EndIf
         If GadgetY(control) + GadgetHeight(control) > GadgetY(#G_PanelWork) + GadgetHeight(#G_PanelWork) : End 21 : EndIf
       Next
+      If GadgetX(#G_PlanMode) + GadgetWidth(#G_PlanMode) >= GadgetX(#G_Seed) : End 26 : EndIf
+      If GadgetWidth(#G_Seed) < CaptionWidth(gFontUi,GetGadgetText(#G_Seed))+5 : End 27 : EndIf
+      If GadgetWidth(#G_PlanMode) < CaptionWidth(gFontUi,"Stop at date and time")+20 : End 28 : EndIf
+      If GadgetWidth(#G_PlanLabel) < CaptionWidth(gFontUi,"Run by") : End 29 : EndIf
       If GadgetX(#G_Estimate) + GadgetWidth(#G_Estimate) >= GadgetX(#G_TestSpeed) : End 22 : EndIf
       If GadgetX(#G_LblSettings) + GadgetWidth(#G_LblSettings) >= GadgetX(#G_PlanToggle) : End 23 : EndIf
       If choice = #PlanDuration And GadgetX(#G_PlanMore) + GadgetWidth(#G_PlanMore) >= GadgetX(#G_Unit) : End 24 : EndIf

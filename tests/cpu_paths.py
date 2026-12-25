@@ -51,12 +51,10 @@ If fatalErrorFlag Or totalSamplesWritten <> totalSamplesPlanned Or workerThreads
 If runLiveGraphEnabled <> testGraph Or configuredSamplerMode <> testMode Or isFileOutputEnabled : End 5 : EndIf
 Define timerMS.d = (runEndTicks - runStartTicks) * 1000.0 / runTickFrequency
 If timerMS <= 0 : End 6 : EndIf
-If testGraph
-  If deviationStatsCount <> totalSamplesWritten : End 7 : EndIf
-  Define histFile.i = CreateFile(#PB_Any, "bins")
-  WriteData(histFile, @plotFrequency(), 65536 * SizeOf(Quad))
-  CloseFile(histFile)
-EndIf
+If deviationStatsCount <> totalSamplesWritten : End 7 : EndIf
+Define histFile.i = CreateFile(#PB_Any, "bins")
+WriteData(histFile, @plotFrequency(), 65536 * SizeOf(Quad))
+CloseFile(histFile)
 PrintN(Str(workerThreadsTotal)+" "+Str(totalSamplesWritten)+" "+Str(configuredFlipsPerSample)+" "+Str(activeKernelSupportLevel)+" "+StrD(timerMS,4)+" "+StrD(maxDeviationAbsoluteOverall,1)+" "+StrD(deviationStatsMean,10))
 ShutdownWorkerPool()""")
 
@@ -65,7 +63,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--output', type=Path, required=True)
     ap.add_argument('--repeats', type=int, default=1)
-    ap.add_argument('--buffered', action='store_true', help='also measure the V1.14 buffered path')
+    ap.add_argument('--buffered', action='store_true', help='also measure the seeded buffered path')
     args = ap.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as d, args.output.open('x', newline='') as out:
@@ -86,19 +84,16 @@ def main():
                         print('Unavailable', KERNELS[kernel])
                         break
                     assert int(n) == 350757 and int(samples) == int(workers) * 10000 * 20
-                    if mode != 2:
-                        assert peaks.setdefault(mode, peak) == peak
-                    if graph:
-                        data = (folder / 'bins').read_bytes()
-                        counts = struct.unpack('<65536Q', data)
-                        assert sum(counts) == int(samples)
-                        assert max(i for i, v in enumerate(counts) if v) + 0.5 == float(peak)
-                        assert abs(sum(i*v for i, v in enumerate(counts))/int(samples)+0.5-float(mean)) < 1e-6
-                        if mode != 2:
-                            assert histograms.setdefault(mode, data) == data
+                    assert peaks.setdefault(mode, peak) == peak
+                    data = (folder / 'bins').read_bytes()
+                    counts = struct.unpack('<65536Q', data)
+                    assert sum(counts) == int(samples)
+                    assert max(i for i, v in enumerate(counts) if v) + 0.5 == float(peak)
+                    assert abs(sum(i*v for i, v in enumerate(counts))/int(samples)+0.5-float(mean)) < 1e-6
+                    assert histograms.setdefault(mode, data) == data
                     name = ['Bit', 'BTPE', 'Buffered'][mode]
                     path = 'BTPE' if mode == 1 else ('Auto-' if kernel == 5 else '') + KERNELS[int(active)]
-                    row = [name, path, graph, workers, samples, n, ms, round(int(samples)*int(n)/float(ms)), peak, mean if graph else '']
+                    row = [name, path, graph, workers, samples, n, ms, round(int(samples)*int(n)/float(ms)), peak, mean]
                     log.writerow(row)
                     out.flush()
                     print(*row, flush=True)

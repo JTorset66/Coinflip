@@ -133,11 +133,15 @@ PrintN(Str(frames) + " frames, GDI " + Str(before) + " to " + Str(after))
 If after > before + 6 Or gRedrawBatchDepth : End 10 : EndIf
 SetGadgetState(#G_BinomMethod, 2)
 HandleConfigurationComboChange(#G_BinomMethod, #PB_EventType_Change)
-If FindString(GetGadgetText(#G_CltLimit), "unreachable") Or GetGadgetText(#G_BinomK) <> "28000" : End 11 : EndIf
+If FindString(GetGadgetText(#G_CltLimit), "unreachable") Or GetGadgetText(#G_BinomK) <> "32" Or CltHeadLimit(350757, 32) <> 2901 : End 11 : EndIf
+If ValidateSettings() <> "" Or configuredLocalBatchSamples <> 10000 : End 12 : EndIf
+SetGadgetText(#G_BinomK, "28000")
 If ValidateSettings() <> "" Or configuredLocalBatchSamples <> 35 : End 12 : EndIf
 SetGadgetText(#G_BinomK, "24")
 UpdateDerivedInfo()
 If Not FindString(GetGadgetText(#G_CltLimit), "2,658 unreachable") Or CltHeadLimit(350757, 24) <> 2512 : End 13 : EndIf
+ResetToDefaults()
+If GetGadgetText(#G_BinomK) <> "32" : End 14 : EndIf
 Define a.s = "---- Run V1.19 ----"+#LF$+"CPU: Ryzen"+#LF$+"Plan: 1,000 samples | 350,757 cf/sample | threads 24"+#LF$+
              "Output: off"+#LF$+"Graph: selected"+#LF$+"Stats: 1 sigma = 296.12 heads"+#LF$+
              "Mode: BINOMIAL | CLT K=24"+#LF$+"Finished: complete | elapsed 12 ms"+#LF$+

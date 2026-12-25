@@ -19,8 +19,10 @@
 ;   Binomial generates the number of heads directly. Only CLT is approximate.
 ;   For n flips and h heads the stored quantity is |2h - n|. This is an integer
 ;   even when h - n/2 is a half step. Round only when drawing or printing.
-;   Exact .cfdata uses a 16-byte header and four bytes per sample. Legacy .data
-;   keeps its original integer midpoint and unsigned 16-bit limit.
+;   Exact .cfdata uses a 16-byte header and four bytes per sample. Raw .data
+;   uses an integer midpoint and one unsigned word per sample. .cf16 and
+;   .cfcomp store whole distances and restore the half step from the header.
+;   .cfcomp uses adaptive Rice blocks. Old CFPACK1 files remain readable.
 ;
 ; Ownership and synchronization
 ;   The GUI fixes settings before releasing workers. A logical worker owns its
@@ -32,7 +34,7 @@
 ; =============================================================================
 ; Constants
 ; =============================================================================
-#AppVersion$     = "1.24.2612.35572"
+#AppVersion$     = "1.24.2612.35795"
 #ProgramVersion$ = "V" + #AppVersion$
 #PI_D            = 3.1415926535897931
 
@@ -357,6 +359,8 @@ Structure LogAnalysisRun
   comparison.s
   chance.s
   threshold.s
+  reach.s
+  waitModel.s
   observed.s
   samples.q
   flips.q
@@ -391,25 +395,17 @@ Global detectedSupportsPOPCNT.i
 
 ; A negative value requests a fresh seed on each run.
 Global selectedRunSeed.q = -1
-; Workers write their own generator state, spare draw and flag on every sample.
-; Separate neighboring workers to avoid false sharing in all three arrays.
-; Only the storage address changes. Seeds and pool tickets use the worker index.
+; Two adjacent words per worker, 128 bytes between workers.
 #RNG_SPACING_BYTES = 128
 #RNG_QUAD_STRIDE = #RNG_SPACING_BYTES / SizeOf(Quad)
 Global Dim rngStateSlots.q(#POOL_MAX_THREADS * #RNG_QUAD_STRIDE - 1)
-Global Dim rngSpareSlots.q(#POOL_MAX_THREADS * #RNG_QUAD_STRIDE - 1)
-Global Dim rngFlagSlots.b(#POOL_MAX_THREADS * #RNG_SPACING_BYTES - 1)
 
 Macro perThreadRngState(worker)
   rngStateSlots((worker) * #RNG_QUAD_STRIDE)
 EndMacro
 
-Macro rngSpare(worker)
-  rngSpareSlots((worker) * #RNG_QUAD_STRIDE)
-EndMacro
-
-Macro rngHasSpare(worker)
-  rngFlagSlots((worker) * #RNG_SPACING_BYTES)
+Macro BinomialPartner(worker)
+  rngStateSlots((worker) * #RNG_QUAD_STRIDE + 1)
 EndMacro
 
 ; Workload shared across threads; avoids pointer/structure passing.
@@ -421,7 +417,7 @@ Global configuredInstancesPerWorkBlock.q
 Global configuredWorkBlocksPerThread.q     = #SIMULATION_RUNS
 Global configuredFlipsPerSample.q          = #FLIPS_NEEDED
 Global configuredSamplerMode.i             = #SAMPLER_MODE
-Global configuredBinomialMethod.i          = 0  ; BTPE, BTRD, CLT, CPython
+Global configuredBinomialMethod.i          = 0  ; BTPE, BTRD, CLT, CPython, BTPE x64
 Global configuredBinomialCltK.i            = #BINOMIAL_CLT_K
 Global configuredLocalBatchSamples.i       = #LOCAL_BATCH_SAMPLES
 Global configuredPlotThreshold.i           = #PLOT_THRESHOLD
@@ -920,21 +916,11 @@ EndProcedure
 
 ;
 ; -----------------------------------------------------------------------------
-; BINOMIAL (EXACT) support code (BTPE) - PureBasic only, NO ASM.
-; Uses existing RNG state: perThreadRngState(threadIndex) via XorShift64Star(threadIndex).
-; Keeps public entry point name/signature:
-;   BinomialHeads_BTPE_Exact(n.i, threadIndex.i, sigma.d)
-; Note:
-; - sigma is kept only for call-site compatibility (unused here).
-; - The UI prepares tables before releasing workers. They stay read-only for the run.
+; The UI prepares the binomial tables before releasing the workers.
+; Both BTPE methods use the same tables, coordinates and acceptance tests.
+; The separate CLT generator keeps its original seeded sequence.
 ; -----------------------------------------------------------------------------
-
-; XorShift64Star() is defined later in this file, so forward declare it here.
-Declare.q XorShift64Star(threadIndex.i)
-
-; Inline XorShift64* step for tight BTPE loops (faster than a Procedure call).
-; Usage: BTPE_NEXT64(stateVar, outVar)
-Macro BTPE_NEXT64(stateVar, outVar)
+Macro CLT_NEXT64(stateVar, outVar)
   stateVar ! ((stateVar >> 12) & #LSR_MASK_12)
   stateVar ! (stateVar << 25)
   stateVar ! ((stateVar >> 27) & #LSR_MASK_27)
@@ -957,36 +943,41 @@ Declare MergeDeviationStats(batchCount.q, batchMean.d, batchM2.d, batchMaxValue.
 Declare ResetDeviationStats()
 Declare UpdateDistributionPlot()
 
-; Per-thread cached uniform (speed trick): 2 uniforms per RNG call
+; Exact binomial methods use xoroshiro128++ 1.0 (Blackman and Vigna).
+; One full draw per coordinate. The centres of the 2^52 cells are
+; representable doubles strictly inside (0,1), including the last cell.
+; CLT keeps its original stream. Bit-Exact has separate stream kernels.
+#OPEN_SCALE = 2.2204460492503131e-16
+#OPEN_MIN = 1.1102230246251565e-16
+#METHOD_ASM = 4
+Macro DrawOpen(first, second, result)
+  mixWord = first + second
+  mixWord = ((mixWord << 17) | ((mixWord >> 47) & $1FFFF)) + first
+  second ! first
+  first = ((first << 49) | ((first >> 15) & $1FFFFFFFFFFFF)) ! second ! (second << 21)
+  second = (second << 28) | ((second >> 36) & $FFFFFFF)
+  gridPoint = (mixWord >> 12) & #LSR_MASK_12
+  result = (gridPoint + 0.5) * #OPEN_SCALE
+EndMacro
 
-Procedure.d RandU01_Excl(threadIndex.i)
-  ; Fast (0,1) exclusive uniform with 32-bit resolution.
-  ; Uses cached high 32 bits so BTPE's (u,v) typically costs one RNG call.
-  Protected v.q
-  Protected r.q
-
-  If rngHasSpare(threadIndex)
-    v = rngSpare(threadIndex)
-    rngHasSpare(threadIndex) = 0
-  Else
-    r = XorShift64Star(threadIndex)
-    v = r & $FFFFFFFF
-    rngSpare(threadIndex) = (r >> 32) & $FFFFFFFF
-    rngHasSpare(threadIndex) = 1
-  EndIf
-
-  ProcedureReturn (v + 0.5) * 2.3283064365386963e-10 ; 2^-32
-EndProcedure
+; A single, read-only parameter block for the x64 triangle fast path.
+Structure BtpeConstants
+  half.d
+  scale.d
+  p1.d
+  p4.d
+  xm.d
+EndStructure
+Global btpeFast.BtpeConstants
 
 ; BTPE globals (initialized once for constant n)
 Global binomialTablesInitialized.i
 Global binomialTablesMutex.i
 Global binomialParamN.i
 Global binomialParamM.i
-Global.d btpeProbabilityP, btpeProbabilityQ, btpeXnp, btpeFfm, btpeFm, btpeXnpq
+Global.d btpeXnpq
 Global.d btpeParameterP1, btpeModeXm, btpeLeftBoundXl, btpeRightBoundXr, btpeConstantC
 Global.d btpeRegionLeftXll, btpeRegionLeftXlr, btpeParameterP2, btpeParameterP3, btpeParameterP4
-Global.d btpeNPlus1
 
 ; BTPE fast accept/reject helpers (precomputed once per constant n)
 Global btpeLogFactN.i
@@ -1039,8 +1030,32 @@ Procedure.i PrepareLogFactorials(n.i)
   ProcedureReturn #True
 EndProcedure
 
+; The UI and sampler use identical floating-point boundaries. Computing
+; the envelope alone needs no factorial table and never touches live state.
+Structure BtpeEnvelope
+  p1.d : p2.d : p3.d : p4.d
+  xm.d : xl.d : xr.d : c.d
+  xll.d : xlr.d
+EndStructure
+
+Procedure BuildEnvelope(n.i, *e.BtpeEnvelope)
+  Protected centre.d = n * 0.5 + 0.5, mode.i = Int(centre), slope.d
+  *e\p1 = Int(2.195 * Sqr(n * 0.25) - 2.3) + 0.5
+  *e\xm = mode + 0.5
+  *e\xl = *e\xm - *e\p1
+  *e\xr = *e\xm + *e\p1
+  *e\c = 0.134 + 20.5 / (15.3 + mode)
+  slope = (centre - *e\xl) / (centre - *e\xl * 0.5)
+  *e\xll = slope * (1.0 + 0.5 * slope)
+  slope = (*e\xr - centre) / (*e\xr * 0.5)
+  *e\xlr = slope * (1.0 + 0.5 * slope)
+  *e\p2 = *e\p1 * (1.0 + *e\c + *e\c)
+  *e\p3 = *e\p2 + *e\c / *e\xll
+  *e\p4 = *e\p3 + *e\c / *e\xlr
+EndProcedure
+
 Procedure.i InitBinomialHalf_BTPE(n.i)
-  Protected.d p, q, xnp, ffm, fm, xnpq, p1, xm, xl, xr, c, al, xll, xlr, p2, p3, p4
+  Protected e.BtpeEnvelope
   Protected i.i
   If n <= #SMALL_BINOMIAL
     InitBinomialHalf_BTRD(n)
@@ -1054,51 +1069,21 @@ Procedure.i InitBinomialHalf_BTPE(n.i)
   LockMutex(binomialTablesMutex)
   If binomialTablesInitialized = 0 Or binomialParamN <> n
 
-    p = 0.5
-    q = 0.5
-    xnp = n * p
-
-    ffm = xnp + p
-    binomialParamM = Int(ffm)
-    fm = binomialParamM
-
-    xnpq = xnp * q
-    p1 = Int(2.195 * Sqr(xnpq) - 4.6 * q) + 0.5
-    xm = fm + 0.5
-    xl = xm - p1
-    xr = xm + p1
-    c  = 0.134 + 20.5 / (15.3 + fm)
-
-    al  = (ffm - xl) / (ffm - xl * p)
-    xll = al * (1.0 + 0.5 * al)
-
-    al  = (xr - ffm) / (xr * q)
-    xlr = al * (1.0 + 0.5 * al)
-
-    p2 = p1 * (1.0 + c + c)
-    p3 = p2 + c / xll
-    p4 = p3 + c / xlr
-
-    btpeProbabilityP    = p
-    btpeProbabilityQ    = q
-    btpeXnp  = xnp
-    btpeFfm  = ffm
-    btpeFm   = fm
-    btpeXnpq = xnpq
-
-    btpeParameterP1 = p1
-    btpeModeXm = xm
-    btpeLeftBoundXl = xl
-    btpeRightBoundXr = xr
-    btpeConstantC  = c
-
-    btpeRegionLeftXll = xll
-    btpeRegionLeftXlr = xlr
-    btpeParameterP2  = p2
-    btpeParameterP3  = p3
-    btpeParameterP4  = p4
-
-    btpeNPlus1 = n + 1.0
+    BuildEnvelope(n, @e)
+    binomialParamM = (n + 1) >> 1
+    btpeXnpq = n * 0.25
+    btpeParameterP1 = e\p1
+    btpeModeXm = e\xm
+    btpeLeftBoundXl = e\xl
+    btpeRightBoundXr = e\xr
+    btpeConstantC = e\c
+    btpeRegionLeftXll = e\xll
+    btpeRegionLeftXlr = e\xlr
+    btpeParameterP2 = e\p2
+    btpeParameterP3 = e\p3
+    btpeParameterP4 = e\p4
+    btpeFast\half = 0.5 : btpeFast\scale = #OPEN_SCALE
+    btpeFast\p1 = e\p1 : btpeFast\p4 = e\p4 : btpeFast\xm = e\xm
 
     btpeLogRatioConst = btpeLogFact(binomialParamM) + btpeLogFact(n - binomialParamM)
     btpeKThreshold = Int(btpeXnpq * 0.5 - 1.0)
@@ -1117,80 +1102,21 @@ Procedure.i InitBinomialHalf_BTPE(n.i)
   ProcedureReturn #True
 EndProcedure
 
-Procedure.i BinomialHeads_BTPE_Exact(n.i, threadIndex.i, sigma.d)
-  ; ---------------------------------------------------------------------------
-  ; Exact Binomial(n, 0.5) using BTPE (Kachitvichyanukul & Schmeiser, 1988)
-  ; PureBasic-only (NO inline assembler).
-  ;
-  ; Speed notes (this implementation):
-  ; - Avoids per-call RandU01_Excl() overhead by keeping the 32-bit spare cache
-  ;   in LOCAL variables during the rejection loop (writes back once on exit).
-  ; - Replaces the expensive Stirling/log final test with an exact log-factorial
-  ;   ratio (table precomputed once per n).
-  ; - Uses precomputed exact ratios for |ix-m| <= 20 (no loops, no logs).
-  ; ---------------------------------------------------------------------------
-
-  If n <= #SMALL_BINOMIAL : ProcedureReturn BinomialHeads_BTRD_Exact(n, threadIndex) : EndIf
-
+; The triangle accounts for most proposals. Both engines share the
+; rectangle, exponential tails and acceptance tests. -1 requests a retry.
+Procedure.i BtpeOuter(n.i, u.d, v.d)
   Protected ix.i, k.i, delta.i
-  Protected.d u, v, x, amaxp, ynorm, alv, logRatio
-  Protected r.q, u32.q, spare.q
-  Protected hasSpare.i
-  Protected result.i
-  Protected xst.q
-
-  ; Keep RNG state local for this BTPE call (cuts array traffic + procedure-call overhead)
-  xst = perThreadRngState(threadIndex)
-
-  ; Pull per-thread spare uniform cache into locals (cuts array traffic in loop)
-  hasSpare = rngHasSpare(threadIndex)
-  spare    = rngSpare(threadIndex)
-
-gen:
-  ; u = U(0,1) exclusive, 32-bit resolution
-  If hasSpare
-    u32 = spare
-    hasSpare = 0
-  Else
-    BTPE_NEXT64(xst, r)
-    u32 = r & $FFFFFFFF
-    spare = (r >> 32) & $FFFFFFFF
-    hasSpare = 1
-  EndIf
-  u = (u32 + 0.5) * 2.3283064365386963e-10
-  u = u * btpeParameterP4
-
-  ; v = U(0,1) exclusive
-  If hasSpare
-    u32 = spare
-    hasSpare = 0
-  Else
-    BTPE_NEXT64(xst, r)
-    u32 = r & $FFFFFFFF
-    spare = (r >> 32) & $FFFFFFFF
-    hasSpare = 1
-  EndIf
-  v = (u32 + 0.5) * 2.3283064365386963e-10
-
-  If u <= btpeParameterP1
-    ; TRIANGULAR region (AUTO-ACCEPT)
-    ix = Int(btpeModeXm - btpeParameterP1 * v + u)
-    If ix < 0 Or ix > n
-      Goto gen
-    EndIf
-    result = ix
-    Goto done
-
-  ElseIf u <= btpeParameterP2
+  Protected.d x, amaxp, ynorm, alv, logRatio
+  If u <= btpeParameterP2
     ; PARALLELOGRAM region
     x = btpeLeftBoundXl + (u - btpeParameterP1) / btpeConstantC
     v = v * btpeConstantC + 1.0 - Abs(btpeModeXm - x) / btpeParameterP1
     If v > 1.0 Or v <= 0.0
-      Goto gen
+      ProcedureReturn -1
     EndIf
     ix = Int(x)
     If ix < 0 Or ix > n
-      Goto gen
+      ProcedureReturn -1
     EndIf
 
   Else
@@ -1199,14 +1125,14 @@ gen:
       ; LEFT tail
       ix = Round(btpeLeftBoundXl + Log(v) / btpeRegionLeftXll, #PB_Round_Down)
       If ix < 0
-        Goto gen
+        ProcedureReturn -1
       EndIf
       v = v * (u - btpeParameterP2) * btpeRegionLeftXll
     Else
       ; RIGHT tail
       ix = Int(btpeRightBoundXr - Log(v) / btpeRegionLeftXlr)
       If ix > n
-        Goto gen
+        ProcedureReturn -1
       EndIf
       v = v * (u - btpeParameterP3) * btpeRegionLeftXlr
     EndIf
@@ -1222,30 +1148,28 @@ gen:
     If ix >= binomialParamM
       delta = ix - binomialParamM
       If v > btpeRatioPos(delta)
-        Goto gen
+        ProcedureReturn -1
       EndIf
     Else
       delta = binomialParamM - ix
       If v > btpeRatioNeg(delta)
-        Goto gen
+        ProcedureReturn -1
       EndIf
     EndIf
-    result = ix
-    Goto done
+    ProcedureReturn ix
   EndIf
 
   ; Extreme tails: use exact log-factorial ratio (avoids huge multiplicative loops)
   If k >= btpeKThreshold
     If v <= 0.0
-      Goto gen
+      ProcedureReturn -1
     EndIf
     alv = Log(v)
     logRatio = btpeLogRatioConst - btpeLogFact(ix) - btpeLogFact(n - ix)
     If alv > logRatio
-      Goto gen
+      ProcedureReturn -1
     EndIf
-    result = ix
-    Goto done
+    ProcedureReturn ix
   EndIf
 
   ; Squeezing bounds on log(f(x))
@@ -1253,35 +1177,106 @@ gen:
   ynorm = -(k * k) / (2.0 * btpeXnpq)
 
   If v <= 0.0
-    Goto gen
+    ProcedureReturn -1
   EndIf
   alv = Log(v)
 
   If alv < ynorm - amaxp
-    result = ix
-    Goto done
+    ProcedureReturn ix
   EndIf
   If alv > ynorm + amaxp
-    Goto gen
+    ProcedureReturn -1
   EndIf
 
   ; Final acceptance using exact log-factorial ratio:
   ; log( C(n,ix) / C(n,m) )  (the 2^-n term cancels for p=q=0.5)
   logRatio = btpeLogRatioConst - btpeLogFact(ix) - btpeLogFact(n - ix)
   If alv > logRatio
-    Goto gen
+    ProcedureReturn -1
   EndIf
 
-  result = ix
+  ProcedureReturn ix
+EndProcedure
 
-done:
-  ; Write back RNG state ONCE (big win vs per-uniform array traffic)
-  perThreadRngState(threadIndex) = xst
+Procedure.i BinomialHeads_BTPE_Exact(n.i, threadIndex.i, sigma.d)
+  If n <= #SMALL_BINOMIAL : ProcedureReturn BinomialHeads_BTRD_Exact(n, threadIndex) : EndIf
+  Protected a.q = perThreadRngState(threadIndex), b.q = BinomialPartner(threadIndex)
+  Protected mixWord.q, gridPoint.q, u.d, v.d, heads.i
+  Repeat
+    DrawOpen(a, b, u)
+    DrawOpen(a, b, v)
+    u * btpeParameterP4
+    If u <= btpeParameterP1
+      heads = Int(btpeModeXm - btpeParameterP1 * v + u)
+    Else
+      heads = BtpeOuter(n, u, v)
+    EndIf
+  Until heads >= 0 And heads <= n
+  perThreadRngState(threadIndex) = a
+  BinomialPartner(threadIndex) = b
+  ProcedureReturn heads
+EndProcedure
 
-  ; Write back the spare cache ONCE (big win vs array traffic inside the loop)
-  rngSpare(threadIndex) = spare
-  rngHasSpare(threadIndex) = hasSpare
-  ProcedureReturn result
+; x64 / SSE2. Keep both state words in volatile registers, rotate with
+; ROL and generate two coordinates without any spare-word branches.
+; The multiply/subtract/add order matches PureBasic exactly (no FMA).
+Procedure.i BinomialHeads_BTPE_ASM(n.i, threadIndex.i)
+  If n <= #SMALL_BINOMIAL : ProcedureReturn BinomialHeads_BTRD_Exact(n, threadIndex) : EndIf
+  Protected address.i = @perThreadRngState(threadIndex), params.i = @btpeFast
+  Protected u.d, v.d, heads.i
+  Repeat
+    !mov r8, [p.v_address]
+    !mov r9, [p.v_params]
+    !mov rax, [r8]
+    !mov rdx, [r8+8]
+    !lea r10, [rax+rdx]
+    !rol r10, 17
+    !add r10, rax
+    !xor rdx, rax
+    !rol rax, 49
+    !mov rcx, rdx
+    !shl rcx, 21
+    !xor rax, rdx
+    !rol rdx, 28
+    !xor rax, rcx
+    !shr r10, 12
+    !cvtsi2sd xmm0, r10
+    !addsd xmm0, [r9]
+    !mulsd xmm0, [r9+8]
+    !lea r11, [rax+rdx]
+    !rol r11, 17
+    !add r11, rax
+    !xor rdx, rax
+    !rol rax, 49
+    !mov rcx, rdx
+    !shl rcx, 21
+    !xor rax, rdx
+    !rol rdx, 28
+    !xor rax, rcx
+    !mov [r8], rax
+    !mov [r8+8], rdx
+    !shr r11, 12
+    !cvtsi2sd xmm1, r11
+    !addsd xmm1, [r9]
+    !mulsd xmm1, [r9+8]
+    !mulsd xmm0, [r9+24]
+    !movsd xmm2, [r9+16]
+    !comisd xmm0, xmm2
+    !ja coinflip_btpe_outer
+    !mulsd xmm1, xmm2
+    !movsd xmm3, [r9+32]
+    !subsd xmm3, xmm1
+    !addsd xmm3, xmm0
+    !cvttsd2si rax, xmm3
+    !mov [p.v_heads], rax
+    !jmp coinflip_btpe_test
+    !coinflip_btpe_outer:
+    !movsd [p.v_u], xmm0
+    !movsd [p.v_v], xmm1
+    heads = BtpeOuter(n, u, v)
+    !coinflip_btpe_test:
+  Until heads >= 0 And heads <= n
+  ProcedureReturn heads
 EndProcedure
 
 ; =============================================================================
@@ -1298,7 +1293,7 @@ EndProcedure
 ; Notes:
 ; - For small mean (m < 11), fall back to direct Bernoulli counting. This is exact,
 ;   simple, and only used for very small problems.
-; - Uses the same per-thread xorshift64* RNG + 32-bit spare cache as BTPE.
+; - Uses the same 52-bit open draws as BTPE.
 
 #BTRD_FC_TABLE0 = 0.08106146679532726
 #BTRD_FC_TABLE1 = 0.04134069595540929
@@ -1382,21 +1377,19 @@ EndProcedure
 
 Procedure.i BinomialHeads_BTRD_Exact(n.i, threadIndex.i)
   ; Exact Binomial(n, 0.5) via BTRD (Hormann).
-  ; Uses per-thread RNG state and spare cache locally, writes back once.
+  ; Keep the two random state words local until acceptance.
   If btrdTablesInitialized = 0 Or btrdParamN <> n
     InitBinomialHalf_BTRD(n)
   EndIf
 
-  Protected xst.q, spare.q, r.q, u32.q
-  Protected hasSpare.i
+  Protected xst.q, partner.q, mixWord.q, gridPoint.q
   Protected.d u, v, us, km, rho, tval, h, f
   Protected k.i, i.i, nm.i, nk.i
   Protected.d absu, denom, vk
   Protected result.i
 
   xst = perThreadRngState(threadIndex)
-  hasSpare = rngHasSpare(threadIndex)
-  spare    = rngSpare(threadIndex)
+  partner = BinomialPartner(threadIndex)
 
   ; Small-mean fallback (exact, but only used when mean is tiny):
   ; Direct Bernoulli counting is simplest and stays exact.
@@ -1404,16 +1397,7 @@ Procedure.i BinomialHeads_BTRD_Exact(n.i, threadIndex.i)
     result = 0
     For i = 1 To n
       ; u in (0,1)
-      If hasSpare
-        u32 = spare
-        hasSpare = 0
-      Else
-        BTPE_NEXT64(xst, r)
-        u32 = r & $FFFFFFFF
-        spare = (r >> 32) & $FFFFFFFF
-        hasSpare = 1
-      EndIf
-      u = (u32 + 0.5) * 2.3283064365386963e-10
+      DrawOpen(xst, partner, u)
       If u < btrdParamP
         result + 1
       EndIf
@@ -1423,16 +1407,7 @@ Procedure.i BinomialHeads_BTRD_Exact(n.i, threadIndex.i)
 
 btrd_loop:
   ; v = U(0,1)
-  If hasSpare
-    u32 = spare
-    hasSpare = 0
-  Else
-    BTPE_NEXT64(xst, r)
-    u32 = r & $FFFFFFFF
-    spare = (r >> 32) & $FFFFFFFF
-    hasSpare = 1
-  EndIf
-  v = (u32 + 0.5) * 2.3283064365386963e-10
+  DrawOpen(xst, partner, v)
 
   If v <= btrd_urvr
     u = v / btrd_vr - 0.43
@@ -1450,16 +1425,7 @@ btrd_loop:
 
   If v >= btrd_vr
     ; u = U01 - 0.5
-    If hasSpare
-      u32 = spare
-      hasSpare = 0
-    Else
-      BTPE_NEXT64(xst, r)
-      u32 = r & $FFFFFFFF
-      spare = (r >> 32) & $FFFFFFFF
-      hasSpare = 1
-    EndIf
-    u = (u32 + 0.5) * 2.3283064365386963e-10
+    DrawOpen(xst, partner, u)
     u - 0.5
   Else
     u = v / btrd_vr - 0.93
@@ -1469,16 +1435,8 @@ btrd_loop:
       u = 0.5 - u
     EndIf
     ; v = U01 * v_r
-    If hasSpare
-      u32 = spare
-      hasSpare = 0
-    Else
-      BTPE_NEXT64(xst, r)
-      u32 = r & $FFFFFFFF
-      spare = (r >> 32) & $FFFFFFFF
-      hasSpare = 1
-    EndIf
-    v = (u32 + 0.5) * 2.3283064365386963e-10 * btrd_vr
+    DrawOpen(xst, partner, v)
+    v * btrd_vr
   EndIf
 
   us = 0.5 - Abs(u)
@@ -1548,8 +1506,7 @@ btrd_loop:
 
 btrd_done:
   perThreadRngState(threadIndex) = xst
-  rngSpare(threadIndex) = spare
-  rngHasSpare(threadIndex) = hasSpare
+  BinomialPartner(threadIndex) = partner
   ProcedureReturn result
 EndProcedure
 
@@ -1609,8 +1566,7 @@ EndProcedure
 
 Procedure.i BinomialHeads_CPython_Exact(n.i, threadIndex.i)
 
-  Protected xst.q, spare.q, r.q, u32.q
-  Protected hasSpare.i
+  Protected xst.q, partner.q, mixWord.q, gridPoint.q
   Protected.d p, q
   Protected.d u, v, us
   Protected k.i
@@ -1619,8 +1575,7 @@ Procedure.i BinomialHeads_CPython_Exact(n.i, threadIndex.i)
   Protected.d cLog2.d
 
   xst = perThreadRngState(threadIndex)
-  hasSpare = rngHasSpare(threadIndex)
-  spare    = rngSpare(threadIndex)
+  partner = BinomialPartner(threadIndex)
 
   p = cpyParamP
   q = 1.0 - p
@@ -1628,16 +1583,7 @@ Procedure.i BinomialHeads_CPython_Exact(n.i, threadIndex.i)
   ; Fast path
   If n = 1
     ; u in (0,1)
-    If hasSpare
-      u32 = spare
-      hasSpare = 0
-    Else
-      BTPE_NEXT64(xst, r)
-      u32 = r & $FFFFFFFF
-      spare = (r >> 32) & $FFFFFFFF
-      hasSpare = 1
-    EndIf
-    u = (u32 + 0.5) * 2.3283064365386963e-10
+    DrawOpen(xst, partner, u)
     If u < p
       k = 1
     Else
@@ -1658,16 +1604,7 @@ Procedure.i BinomialHeads_CPython_Exact(n.i, threadIndex.i)
     Repeat
       ; y += floor(log2(U)/c) + 1
       ; U must be in (0,1).
-      If hasSpare
-        u32 = spare
-        hasSpare = 0
-      Else
-        BTPE_NEXT64(xst, r)
-        u32 = r & $FFFFFFFF
-        spare = (r >> 32) & $FFFFFFFF
-        hasSpare = 1
-      EndIf
-      u = (u32 + 0.5) * 2.3283064365386963e-10
+      DrawOpen(xst, partner, u)
       y + Round( ( (Log(u) / #LOG2_D) / cLog2 ), #PB_Round_Down ) + 1
       If y > n
         k = x
@@ -1681,16 +1618,7 @@ Procedure.i BinomialHeads_CPython_Exact(n.i, threadIndex.i)
   ; BTRS (Hormann): transformed rejection with squeeze
 cpy_loop:
   ; u = U01 - 0.5
-  If hasSpare
-    u32 = spare
-    hasSpare = 0
-  Else
-    BTPE_NEXT64(xst, r)
-    u32 = r & $FFFFFFFF
-    spare = (r >> 32) & $FFFFFFFF
-    hasSpare = 1
-  EndIf
-  u = (u32 + 0.5) * 2.3283064365386963e-10
+  DrawOpen(xst, partner, u)
   u - 0.5
 
   us = 0.5 - Abs(u)
@@ -1704,16 +1632,7 @@ cpy_loop:
   EndIf
 
   ; v = U01
-  If hasSpare
-    u32 = spare
-    hasSpare = 0
-  Else
-    BTPE_NEXT64(xst, r)
-    u32 = r & $FFFFFFFF
-    spare = (r >> 32) & $FFFFFFFF
-    hasSpare = 1
-  EndIf
-  v = (u32 + 0.5) * 2.3283064365386963e-10
+  DrawOpen(xst, partner, v)
 
   If us >= 0.07 And v <= cpy_vr
     Goto cpy_accept
@@ -1741,8 +1660,7 @@ cpy_accept:
 
 cpy_done:
   perThreadRngState(threadIndex) = xst
-  rngSpare(threadIndex) = spare
-  rngHasSpare(threadIndex) = hasSpare
+  BinomialPartner(threadIndex) = partner
   ProcedureReturn k
 EndProcedure
 
@@ -1816,25 +1734,409 @@ EndProcedure
 ; =============================================================================
 ; Buffered binary output
 ; =============================================================================
-Procedure FlushBuffer()
-  If outputBytesUsed And outputFailed = 0
-    If WriteData(outputFile, *outputBuffer, outputBytesUsed) <> outputBytesUsed
-      outputFailed = #True
-      FatalError("Writing simulation data failed. Check free disk space.")
-    EndIf
+; File capacity is calculated in whole samples. Count * bits can overflow a
+; signed 64-bit integer even when the resulting number of bytes fits.
+#PACK_MAGIC = $00314B4341504643    ; CFPACK1 followed by NUL
+#PACK_HEADER = 24
+; Positive widths are fixed byte counts. Zero denotes the original CFPACK1.
+#Adaptive = -1
+#DirectWords = -2
+#RICE_MAGIC = $0031454349524643    ; CFRICE1 followed by NUL
+#WORD_MAGIC = $003144524F574643    ; CFWORD1 followed by NUL
+#RICE_BLOCK = 1024
+#WORD_ESCAPE = 65535
+#DISK_CHUNK = 8388608
+
+Structure SaveVolume
+  folder.s
+  root.s
+  fs.s
+  serial.l
+  cluster.q
+  available.q
+  reserve.q
+  ceiling.q
+  budget.q
+EndStructure
+
+Global saveDisk.SaveVolume
+Global uiSaveSamples.q
+Global outputWritten.q, outputIssue.s, outputBits.i, packedPending.i, packedWord.q
+
+; These fields belong to the single writer under fileMutex.
+Global Dim riceRemainder.l(#RICE_BLOCK - 1)
+Global riceCount.i, encodedSamples.q, encodedBytes.q
+
+Procedure.i SampleBits(width.i, flips.q)
+  If width = #DirectWords : ProcedureReturn 16 : EndIf
+  If width > 0 : ProcedureReturn width * 8 : EndIf
+  ; |2H - N| has the parity of N, so the low bit is redundant.
+  Protected value.q = flips >> 1, bits.i = 1
+  While value > 1
+    value >> 1
+    bits + 1
+  Wend
+  ProcedureReturn bits
+EndProcedure
+
+Procedure.i HeaderBytes(width.i)
+  If width <= 0 : ProcedureReturn #PACK_HEADER : EndIf
+  If width = 4 : ProcedureReturn #DATA_HEADER : EndIf
+  ProcedureReturn 0
+EndProcedure
+
+Procedure.q SavedBytes(samples.q, bits.i, header.i)
+  If samples < 0 Or bits < 1 Or bits > 48 : ProcedureReturn -1 : EndIf
+  Protected extra.i = header + ((samples % 8) * bits + 7) / 8
+  If (samples / 8) > (#MAX_COUNT - extra) / bits : ProcedureReturn -1 : EndIf
+  ProcedureReturn (samples / 8) * bits + extra
+EndProcedure
+
+Procedure.q SampleCapacity(bytes.q, bits.i, header.i)
+  If bytes <= header Or bits < 1 Or bits > 48 : ProcedureReturn 0 : EndIf
+  bytes - header
+  If bytes / bits > #MAX_COUNT / 8 : ProcedureReturn #MAX_COUNT - 1 : EndIf
+  Protected samples.q = (bytes / bits) * 8 + ((bytes % bits) * 8) / bits
+  If samples = #MAX_COUNT : samples - 1 : EndIf
+  ProcedureReturn samples
+EndProcedure
+
+; Fixed planning and clock stops both use the worst case, never a forecast.
+; A block can always fall back to its original bit width. Each block has
+; one control byte, and only the last one can end in a partial byte.
+Procedure.i LimitBits(width.i, flips.q)
+  If width = #DirectWords And (flips >> 1) >= #WORD_ESCAPE : ProcedureReturn 48 : EndIf
+  ProcedureReturn SampleBits(width, flips)
+EndProcedure
+
+Procedure.q MaxFileBytes(samples.q, width.i, flips.q)
+  Protected size.q = SavedBytes(samples, LimitBits(width, flips), HeaderBytes(width))
+  If width = #Adaptive And samples > 0
+    Protected blocks.q = 1 + (samples - 1) / #RICE_BLOCK
+    If size < 0 Or size > #MAX_COUNT - blocks : ProcedureReturn -1 : EndIf
+    size + blocks
   EndIf
+  ProcedureReturn size
+EndProcedure
+
+Procedure.q OutputCapacity(bytes.q, width.i, flips.q)
+  Protected bits.i = LimitBits(width, flips)
+  If width <> #Adaptive : ProcedureReturn SampleCapacity(bytes, bits, HeaderBytes(width)) : EndIf
+  If bytes <= #PACK_HEADER : ProcedureReturn 0 : EndIf
+  bytes - #PACK_HEADER
+  Protected stride.i = 1 + (#RICE_BLOCK / 8) * bits
+  Protected blocks.q = bytes / stride, tail.i = bytes % stride
+  If blocks >= #MAX_COUNT / #RICE_BLOCK : ProcedureReturn #MAX_COUNT - 1 : EndIf
+  ProcedureReturn blocks * #RICE_BLOCK + SampleCapacity(tail, bits, 1)
+EndProcedure
+
+; The typical Rice length is k+1 plus the mean quotient. For fair flips
+; the mean distance is about sigma * sqrt(2/pi). Integrate the half-normal
+; density in uniform steps for the estimate only. No simulation uses it.
+Procedure.q TypicalFileBytes(samples.q, width.i, flips.q)
+  If width <> #Adaptive : ProcedureReturn SavedBytes(samples, SampleBits(width, flips), HeaderBytes(width)) : EndIf
+  Protected limit.q = MaxFileBytes(samples, width, flips)
+  If limit < 0 Or flips < 2 Or samples <= 0 : ProcedureReturn limit : EndIf
+  Protected sigma.d = Sqr(flips) * 0.5, avg.i = Int(sigma * 0.79788456), k.i
+  While avg > 1 : avg >> 1 : k + 1 : Wend
+  Protected i.i, x.d, weight.d, mass.d, cost.d, stride.i = 1 << k
+  For i = 0 To 511
+    x = (i + 0.5) / 64.0
+    weight = Exp(-0.5 * x * x)
+    mass + weight
+    cost + weight * Int((sigma * x) / stride)
+  Next
+  Protected blocks.q = 1 + (samples - 1) / #RICE_BLOCK
+  Protected estimate.d = #PACK_HEADER + blocks * 1.5 + samples * ((k + 1 + cost / mass) / 8.0)
+  If estimate >= limit : ProcedureReturn limit : EndIf
+  ProcedureReturn Round(estimate, #PB_Round_Up)
+EndProcedure
+
+; .cfcomp can carry either the original fixed stream or adaptive blocks.
+; Compare predicted payloads at this sample size, including block overhead.
+; Use a full block for a timed job with no speed measurement yet.
+Procedure.i PreferredWidth(width.i, flips.q, samples.q)
+  If width <> #Adaptive Or flips <= 0 : ProcedureReturn width : EndIf
+  If samples < 1 : samples = #RICE_BLOCK : EndIf
+  Protected plain.q = SavedBytes(samples, SampleBits(0, flips), #PACK_HEADER)
+  Protected adaptive.q = TypicalFileBytes(samples, #Adaptive, flips)
+  If plain >= 0 And (adaptive < 0 Or plain <= adaptive) : ProcedureReturn 0 : EndIf
+  ProcedureReturn #Adaptive
+EndProcedure
+
+; Limits are for one regular file, never a promise of available space.
+; Use a conservative bound for NTFS, including its 64 KiB end allowance.
+; Btrfs, XFS, APFS and HFS+ also meet the signed file-offset ceiling.
+Procedure.q SingleFileLimit(fs.s, unit.q)
+  Select UCase(fs)
+    Case "FAT", "FAT12", "FAT16", "FAT32", "VFAT", "MSDOS"
+      ProcedureReturn $FFFFFFFF
+    Case "NTFS"
+      If unit < 512 Or unit > 2097152 : ProcedureReturn 0 : EndIf
+      ProcedureReturn ($100000000 * unit) - 65536
+    Case "REFS"
+      ; Restrict older Windows drivers to the documented cluster bound.
+      If unit < 512 Or unit > 2097152 : ProcedureReturn 0 : EndIf
+      ProcedureReturn $FFFFFFFF * unit
+    Case "EXT4"
+      If unit < 1024 Or unit > 65536 : ProcedureReturn 0 : EndIf
+      ; Bound an extents file by its logical block range.
+      ProcedureReturn ($100000000 * unit) - unit
+    Case "EXFAT", "BTRFS", "XFS", "APFS", "HFS+", "HFSX", "HFSPLUS"
+      ProcedureReturn #MAX_COUNT
+  EndSelect
+  ProcedureReturn 0
+EndProcedure
+
+Procedure SetStorageBudget(*disk.SaveVolume, capacity.q)
+  ; Leave 5% on small volumes and at most 8 GiB on large ones.
+  *disk\reserve = capacity / 20
+  If *disk\reserve < 67108864 : *disk\reserve = 67108864 : EndIf
+  If *disk\reserve > 8589934592 : *disk\reserve = 8589934592 : EndIf
+  *disk\budget = 0
+  If *disk\available <= *disk\reserve Or *disk\cluster <= 0 : ProcedureReturn : EndIf
+  *disk\budget = ((*disk\available - *disk\reserve) / *disk\cluster) * *disk\cluster
+  If *disk\budget > *disk\ceiling : *disk\budget = *disk\ceiling : EndIf
+EndProcedure
+
+CompilerIf #PB_Compiler_OS = #PB_OS_Windows
+  Import "kernel32.lib"
+    ResolveStoragePath.l(handle.i, *path, length.l, flags.l) As "GetFinalPathNameByHandleW"
+    FindStorageMount.l(*path, *root, length.l) As "GetVolumePathNameW"
+  EndImport
+
+  Procedure.s FullOutputPath(path.s)
+    Protected full.s = Space(1024)
+    Protected n.i = GetFullPathName_(path, 1024, @full, 0)
+    If n < 1 Or n >= 260 : ProcedureReturn "" : EndIf
+    full = PeekS(@full)
+    If Left(full, 2) = "\\" Or Mid(full, 2, 2) <> ":\" Or FindString(full, ":", 3)
+      ProcedureReturn ""
+    EndIf
+    ProcedureReturn full
+  EndProcedure
+
+  Procedure.s PhysicalSavePath(handle.i)
+    Protected buf.s = Space(1024)
+    Protected n.i = ResolveStoragePath(handle, @buf, 1024, 0)
+    If n < 1 Or n >= 1024 : ProcedureReturn "" : EndIf
+    buf = PeekS(@buf)
+    If Left(buf, 4) = "\\?\" And Mid(buf, 6, 2) = ":\" : ProcedureReturn Mid(buf, 5) : EndIf
+    ProcedureReturn ""
+  EndProcedure
+
+  Procedure.s InspectSaveVolume(path.s, *disk.SaveVolume)
+    Protected full.s = FullOutputPath(path), folder.s, fs.s = Space(256), root.s = Space(1024)
+    Protected handle.i, sectors.l, sectorBytes.l, capacity.q, flags.l
+    Protected inaccessible.s = "Cannot verify the save folder. Choose an accessible local folder."
+    Protected remote.s = "Choose a local drive. Coinflip cannot verify the file limit behind a network share."
+    ClearStructure(*disk, SaveVolume)
+    If Left(path, 2) = "\\" : ProcedureReturn remote : EndIf
+    If full = "" : ProcedureReturn "Choose a shorter local file path without an alternate stream." : EndIf
+    folder = GetPathPart(full)
+    If Len(folder) > 245 : ProcedureReturn "Choose a shorter folder path for the temporary file." : EndIf
+    If GetDriveType_(Left(full, 3)) = #DRIVE_REMOTE : ProcedureReturn remote : EndIf
+
+    ; Resolve junctions and symbolic links. The drive shown in the text
+    ; field is not necessarily the drive that will receive the data.
+    handle = CreateFile_(folder, 0, 7, 0, #OPEN_EXISTING, $02000000, 0)
+    If handle = #INVALID_HANDLE_VALUE : ProcedureReturn inaccessible : EndIf
+    folder = PhysicalSavePath(handle)
+    CloseHandle_(handle)
+    If folder = "" : ProcedureReturn inaccessible : EndIf
+    If Right(folder, 1) <> "\" : folder + "\" : EndIf
+    If Not FindStorageMount(@folder, @root, 1024) : ProcedureReturn inaccessible : EndIf
+    root = PeekS(@root)
+    If GetDriveType_(root) = #DRIVE_REMOTE : ProcedureReturn remote : EndIf
+    If Not GetVolumeInformation_(root, 0, 0, @*disk\serial, 0, @flags, @fs, 256) : ProcedureReturn inaccessible : EndIf
+    If flags & $80000 : ProcedureReturn "The selected volume is read-only." : EndIf
+    If Not GetDiskFreeSpace_(root, @sectors, @sectorBytes, 0, 0) : ProcedureReturn inaccessible : EndIf
+    If Not GetDiskFreeSpaceEx_(folder, @*disk\available, @capacity, 0) : ProcedureReturn inaccessible : EndIf
+    *disk\folder = folder
+    *disk\root = root
+    *disk\fs = UCase(PeekS(@fs))
+    *disk\cluster = sectors * sectorBytes
+    *disk\ceiling = SingleFileLimit(*disk\fs, *disk\cluster)
+    If *disk\ceiling <= 0 Or *disk\available < 0 Or capacity <= 0
+      ProcedureReturn "Cannot verify the file limit for " + *disk\fs + ". Choose a different drive."
+    EndIf
+    SetStorageBudget(*disk, capacity)
+    ProcedureReturn ""
+  EndProcedure
+CompilerEndIf
+
+Procedure.i CheckWriteSpace(bytes.i)
+  Protected available.q, serial.l
+  If bytes <= 0 Or outputWritten > saveDisk\budget - bytes : ProcedureReturn #False : EndIf
+  If Not GetVolumeInformation_(saveDisk\root, 0, 0, @serial, 0, 0, 0, 0) Or serial <> saveDisk\serial
+    ProcedureReturn #False
+  EndIf
+  If Not GetDiskFreeSpaceEx_(saveDisk\folder, @available, 0, 0) : ProcedureReturn #False : EndIf
+  ; The last allocated cluster may still have room for part of this write.
+  Protected tail.q = outputWritten % saveDisk\cluster, allocated.q = bytes
+  If tail : allocated - (saveDisk\cluster - tail) : EndIf
+  If allocated < 0 : allocated = 0 : EndIf
+  allocated = ((allocated + saveDisk\cluster - 1) / saveDisk\cluster) * saveDisk\cluster
+  ProcedureReturn Bool(available >= saveDisk\reserve And available - saveDisk\reserve >= allocated)
+EndProcedure
+
+Procedure StopFileWrite(message.s)
+  ; Called under fileMutex. Do not take ioMutex or show a dialog here.
+  outputIssue = message
+  outputFailed = #True
+  stopRequested = #True
+EndProcedure
+
+Procedure FlushBuffer()
+  Protected offset.i, bytes.i
+  While offset < outputBytesUsed And Not outputFailed
+    bytes = outputBytesUsed - offset
+    If bytes > #DISK_CHUNK : bytes = #DISK_CHUNK : EndIf
+    If Not CheckWriteSpace(bytes)
+      StopFileWrite("Saving stopped. The drive changed, its limit was reached or free space fell below the reserve.")
+    ElseIf WriteData(outputFile, *outputBuffer + offset, bytes) <> bytes
+      StopFileWrite("The drive could not accept the complete write.")
+    Else
+      outputWritten + bytes
+      offset + bytes
+    EndIf
+  Wend
   outputBytesUsed = 0
 EndProcedure
 
-; fileMutex serializes batches. The minimum output buffer holds even the
-; largest batch of 65,535 four-byte values.
+; One block, least significant bit first. Pick k from this block's mean.
+; Code a quotient as q zeroes and a one, followed by k remainder bits.
+; A very long unary code or a poor compression ratio selects raw bits
+; instead. Even a block of all heads fits the preflight size bound.
+Procedure.i EncodeRiceBlock(*src, count.i, bits.i, *dest)
+  Protected i.i, sum.q, k.i, mask.q, x.q, q.i, word.q, used.i, pos.i, length.i
+  Protected raw.i, occupied.q, fixedBits.i = 1
+  For i = 0 To count - 1
+    x = PeekL(*src + 4 * i) >> 1
+    sum + x : occupied | x
+  Next
+  ; OR gives the highest occupied bit, including a single extreme value.
+  While occupied > 1 : occupied >> 1 : fixedBits + 1 : Wend
+  raw = 1 + (count * fixedBits + 7) / 8
+  sum / count
+  While sum > 1 : sum >> 1 : k + 1 : Wend
+  If k + 1 < fixedBits
+    PokeA(*dest, k)
+    mask = (1 << k) - 1
+    pos = 1
+    For i = 0 To count - 1
+      x = PeekL(*src + 4 * i) >> 1
+      q = x >> k
+      length = k + 1 + q
+      If length > 32 : Break : EndIf
+      word | ((((x & mask) << 1) | 1) << (used + q))
+      used + length
+      If used >= 32
+        If pos + 4 > raw : Break : EndIf
+        PokeL(*dest + pos, word)
+        word >> 32 : used - 32 : pos + 4
+      EndIf
+    Next
+    If i = count And pos + (used + 7) / 8 < raw
+      If used : CopyMemory(@word, *dest + pos, (used + 7) / 8) : EndIf
+      ProcedureReturn pos + (used + 7) / 8
+    EndIf
+  EndIf
+
+  bits = fixedBits
+  PokeA(*dest, 128 + bits)
+  pos = 1 : word = 0 : used = 0
+  For i = 0 To count - 1
+    x = PeekL(*src + 4 * i) >> 1
+    word | (x << used)
+    used + bits
+    If used >= 32
+      PokeL(*dest + pos, word)
+      word >> 32 : used - 32 : pos + 4
+    EndIf
+  Next
+  If used : CopyMemory(@word, *dest + pos, (used + 7) / 8) : EndIf
+  ProcedureReturn raw
+EndProcedure
+
+Procedure AppendRiceBlock(*src, count.i)
+  If outputBytesUsed + 1 + #RICE_BLOCK * 4 > configuredOutputBufferSizeBytes : FlushBuffer() : EndIf
+  If outputFailed : ProcedureReturn : EndIf
+  Protected size.i = EncodeRiceBlock(*src, count, outputBits, *outputBuffer + outputBytesUsed)
+  outputBytesUsed + size
+  encodedBytes + size
+  encodedSamples + count
+EndProcedure
+
+; Block boundaries are independent of worker count, batch size and Stop.
+; Pass full blocks straight through. Keep only one partial block.
+Procedure StoreAdaptive(*src, count.i)
+  Protected take.i
+  While count > 0 And Not outputFailed
+    If riceCount = 0 And count >= #RICE_BLOCK
+      AppendRiceBlock(*src, #RICE_BLOCK)
+      take = #RICE_BLOCK
+    Else
+      take = #RICE_BLOCK - riceCount
+      If count < take : take = count : EndIf
+      CopyMemory(*src, @riceRemainder(riceCount), 4 * take)
+      riceCount + take
+      If riceCount = #RICE_BLOCK
+        AppendRiceBlock(@riceRemainder(), riceCount)
+        riceCount = 0
+      EndIf
+    EndIf
+    count - take : *src + 4 * take
+  Wend
+EndProcedure
+
+; Normally one unsigned word per sample. The reserved word is followed
+; by the complete 32-bit distance so a rare record cannot be clipped.
+Procedure StoreDirectWords(*src, count.i)
+  Protected i.i, v.i, start.i
+  If outputBytesUsed + count * 6 > configuredOutputBufferSizeBytes : FlushBuffer() : EndIf
+  If outputFailed : ProcedureReturn : EndIf
+  start = outputBytesUsed
+  For i = 0 To count - 1
+    v = PeekL(*src + i * 4) >> 1
+    If v < #WORD_ESCAPE
+      PokeU(*outputBuffer + outputBytesUsed, v)
+    Else
+      PokeU(*outputBuffer + outputBytesUsed, #WORD_ESCAPE)
+      PokeL(*outputBuffer + outputBytesUsed + 2, v)
+      outputBytesUsed + 4
+    EndIf
+    outputBytesUsed + 2
+  Next
+  encodedBytes + outputBytesUsed - start
+  encodedSamples + count
+EndProcedure
+
+; The largest worker batch contains 65,535 values. Even all extended
+; records fit the minimum 1 MiB output buffer.
 Procedure StoreBatch(*values, count.i)
-  Protected bytes.i = count * outputSampleBytes
+  Protected bytes.i = count * outputSampleBytes, i.i, word.q, used.i
+  If outputFailed Or count <= 0 : ProcedureReturn : EndIf
+  If outputSampleBytes = #Adaptive : StoreAdaptive(*values, count) : ProcedureReturn : EndIf
+  If outputSampleBytes = #DirectWords : StoreDirectWords(*values, count) : ProcedureReturn : EndIf
+  If outputBytesUsed + count * 4 + 4 > configuredOutputBufferSizeBytes : FlushBuffer() : EndIf
   If outputFailed : ProcedureReturn : EndIf
-  If outputBytesUsed + bytes > configuredOutputBufferSizeBytes : FlushBuffer() : EndIf
-  If outputFailed : ProcedureReturn : EndIf
-  CopyMemory(*values, *outputBuffer + outputBytesUsed, bytes)
-  outputBytesUsed + bytes
+  If outputSampleBytes
+    CopyMemory(*values, *outputBuffer + outputBytesUsed, bytes)
+    outputBytesUsed + bytes
+  Else
+    word = packedWord : used = packedPending
+    For i = 0 To count - 1
+      word | ((PeekL(*values + i * 4) >> 1) << used)
+      used + outputBits
+      If used >= 32
+        PokeL(*outputBuffer + outputBytesUsed, word)
+        outputBytesUsed + 4
+        word >> 32 : used - 32
+      EndIf
+    Next
+    packedWord = word : packedPending = used
+  EndIf
 EndProcedure
 
 ; =============================================================================
@@ -1891,20 +2193,6 @@ Procedure.q InitThreadRngState(base.q, threadIndex.i)
   ProcedureReturn s
 EndProcedure
 
-; XorShift64* step for one specific thread index (updates perThreadRngState(threadIndex)).
-Procedure.q XorShift64Star(threadIndex.i)
-  Protected x.q
-
-  x = perThreadRngState(threadIndex)
-
-  x ! ((x >> 12) & #LSR_MASK_12)
-  x ! (x << 25)
-  x ! ((x >> 27) & #LSR_MASK_27)
-
-  perThreadRngState(threadIndex) = x
-  ProcedureReturn x * 2685821657736338717
-EndProcedure
-
 ; Approximate Binomial(n,0.5) heads count using CLT normal approximation.
 Procedure.i BinomialHeads_CLT_K(n.i, threadIndex.i, sigma.d, k.i, kHalf.d, zScale.d)
   Protected sumU.d
@@ -1913,11 +2201,11 @@ Procedure.i BinomialHeads_CLT_K(n.i, threadIndex.i, sigma.d, k.i, kHalf.d, zScal
   Protected headsD.d
   Protected headsI.i
 
-  ; One state load and one store per sample, preserving the Uniform01 sequence.
+  ; Load and store the CLT state once per sample.
   Protected localX.q = perThreadRngState(threadIndex), draw.q, mantissa.q
   sumU = 0.0
   For i = 1 To k
-    BTPE_NEXT64(localX, draw)
+    CLT_NEXT64(localX, draw)
     mantissa = (draw >> 11) & #LSR_MASK_11
     sumU + mantissa * 1.1102230246251565e-16
   Next
@@ -2895,6 +3183,26 @@ EndProcedure
 ; =============================================================================
 ; Simulation worker   |   prepare buffers, run blocks and publish results
 ; =============================================================================
+; When live drawing is off, all common distances need just one private
+; counter increment. Size for eight standard deviations; a larger value
+; still goes into the shared histogram and is never discarded.
+Procedure.i FinalBinCount(n.q)
+  ProcedureReturn MinIntValue(65535, MinIntValue((n >> 1) + 1, Int(4 * Sqr(n)) + 8))
+EndProcedure
+
+Procedure CountFarDistance(twice.i)
+  Protected bin.i = twice >> 1, value.d = twice * 0.5
+  LockMutex(ioMutex)
+  If bin >= 65535
+    plotFrequency(65535) + 1
+    ; These values share a display bin. Keep the actual moments separately.
+    MergeDeviationStats(1, value, 0.0, value)
+  Else
+    plotFrequency(bin) + 1
+  EndIf
+  UnlockMutex(ioMutex)
+EndProcedure
+
 Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
 
   Protected runIndex.q
@@ -2946,6 +3254,18 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
   Protected Dim localBatch.l(0)
   Protected Dim localBins.u(0)
   Protected Dim privateBins.l(0)
+  Protected finalOnly.i = Bool(Not runLiveGraphEnabled)
+  Protected Dim endBins.q(0)
+  Protected endCount.i
+  If finalOnly
+    endCount = FinalBinCount(configuredFlipsPerSample)
+    ReDim endBins.q(endCount - 1)
+    If ArraySize(endBins()) <> endCount - 1
+      endCount = 0
+      FatalError("Could not allocate final histogram.")
+      Goto thread_done
+    EndIf
+  EndIf
 
   If isFileOutputEnabled : ReDim localBatch.l(localBatchSamples - 1) : EndIf
   If plotCollectEnabled : ReDim localBins.u(localBatchSamples - 1) : EndIf
@@ -3084,6 +3404,8 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
         Select configuredBinomialMethod
           Case 0
             headsI = BinomialHeads_BTPE_Exact(n, threadIndex, sigma) ; Exact BTPE
+          Case #METHOD_ASM
+            headsI = BinomialHeads_BTPE_ASM(n, threadIndex)
           Case 1
             headsI = BinomialHeads_BTRD_Exact(n, threadIndex)        ; Exact BTRD (Hormann)
           Case 2
@@ -3169,7 +3491,22 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
 
       ; Work in twice-head units to preserve both sides of an odd midpoint.
       magnitude2 = Abs(2 * diffI - parity)
-      If fastGraph
+      If finalOnly
+        bin = magnitude2 >> 1
+        If bin < endCount
+          endBins(bin) + 1
+        Else
+          CountFarDistance(magnitude2)
+        EndIf
+        If magnitude2 > maxTwice : maxTwice = magnitude2 : EndIf
+        If isFileOutputEnabled
+          If outputSampleBytes = 2
+            PokeU(@localBatch() + localCount * 2, MinIntValue(Abs(diffI), 65535))
+          Else
+            localBatch(localCount) = magnitude2
+          EndIf
+        EndIf
+      ElseIf fastGraph
         ; The common graph-only path keeps every sample in integer half-head
         ; units. Defer conversion and merging until the entire batch is ready.
         bin = magnitude2 >> 1
@@ -3190,7 +3527,7 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
         batchValue = magnitude2 * 0.5
         If batchValue > maxDeviation : maxDeviation = batchValue : EndIf
         If isFileOutputEnabled
-          If outputSampleBytes = 4
+          If outputSampleBytes <> 2
             localBatch(localCount) = magnitude2
           Else
             ; Explicit legacy export preserves V1.12's integer convention.
@@ -3234,8 +3571,8 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
           StoreBatch(@localBatch(), localCount)
           UnlockMutex(fileMutex)
         EndIf
+        If finalOnly Or fastGraph : maxDeviation = maxTwice * 0.5 : EndIf
         If fastGraph
-          maxDeviation = maxTwice * 0.5
           highestBin = #PRIVATE_BINS - 1   ; merge the entire 4 KiB instead of testing each hit
         EndIf
         If plotCollectEnabled And fastMoments
@@ -3287,6 +3624,13 @@ Procedure CoinFlipSimulation64_RunOnce(threadIndex.q)
   thread_done:
   If zmmSumBuffer : FreeMemory(zmmSumBuffer) : EndIf
   LockMutex(ioMutex)
+  ; One merge per worker, including a partial batch after Stop. Include the
+  ; cost in the worker timer, just as for a live histogram.
+  If finalOnly And endCount And Not fatalErrorFlag
+    For j = 0 To MinIntValue(endCount - 1, maxTwice >> 1)
+      plotFrequency(j) + endBins(j)
+    Next
+  EndIf
   workerThreadsFinished + 1
   If workerThreadsFinished = workerThreadsTotal
     QueryPerformanceCounter_(@runEndTicks)
@@ -3382,6 +3726,7 @@ Enumeration Gadgets
   #G_BinomK
   #G_ForceKernel
   #G_SaveToFile
+  #G_OutputFormat
   #G_OutputPath
   #G_BrowsePath
   #G_ThreadPolicy
@@ -4659,7 +5004,11 @@ Procedure DrawBufferedTextCanvas(gadget.i, text.s, *state.BufferedTextCanvasStat
       value = StringField(line, 2, #TAB$)
       lineY = padX / 2 + (i - 1) * stepY + (stepY - lineH) / 2
       If gFontUi : DrawingFont(FontID(gFontUi)) : EndIf
-      DrawText(padX, lineY, label, uiMuted)
+      If gadget = #G_OutputInfo And (label = "Too large" Or label = "Check folder")
+        DrawText(padX, lineY, label, uiLimit)
+      Else
+        DrawText(padX, lineY, label, uiMuted)
+      EndIf
       If gFontHeading And TextWidth(label) + TextWidth(value) < w - padX * 5
         DrawingFont(FontID(gFontHeading))
       EndIf
@@ -4848,9 +5197,89 @@ Procedure.s WholePercent(value.d)
 EndProcedure
 
 Procedure.s DisplayFileSize(bytes.q)
+  If bytes < 0 : ProcedureReturn "Too large" : EndIf
+  If bytes >= 1125899906842624 : ProcedureReturn FormatNumber(bytes / 1125899906842624.0, 0, ".", ",") + " PiB" : EndIf
+  If bytes >= 1099511627776 : ProcedureReturn FormatNumber(bytes / 1099511627776.0, 0, ".", ",") + " TiB" : EndIf
+  If bytes >= 1073741824 : ProcedureReturn FormatNumber(bytes / 1073741824.0, 0, ".", ",") + " GiB" : EndIf
   If bytes < 1024 : ProcedureReturn Str(bytes) + " bytes" : EndIf
   If bytes < 1048576 : ProcedureReturn FormatNumber(bytes / 1024.0, 0, ".", ",") + " KiB" : EndIf
   ProcedureReturn FormatNumber(bytes / 1048576.0, 0, ".", ",") + " MiB"
+EndProcedure
+
+; A raw .data word holds a distance of up to 65,535. Only even flip
+; counts have an integer midpoint. The second limit is a probability
+; benchmark, verified on both sides in tests/storage.py. Neither limit
+; changes the writer or restricts the user's choice of sample size.
+#DATA_EVEN_GUARANTEE = 2 * 65535
+#DATA_EVEN_BENCHMARK = 100873860
+
+Procedure.s RawDataDetails(flips.q)
+  Protected info.s = ".data is easy to read. Each sample is two bytes, unsigned and little-endian. There is no header. Values above 65,535 are stored as 65,535."
+  If flips & 1
+    info + #LF$ + "For " + CountText(flips) + " flips it counts from " + CountText(flips >> 1) + " heads. Use .cfcomp for exact half steps."
+  ElseIf flips <= #DATA_EVEN_GUARANTEE
+    info + #LF$ + "At this even sample size every possible deviation fits exactly."
+  ElseIf flips <= #DATA_EVEN_BENCHMARK
+    info + #LF$ + "For this even sample size, the chance of any value exceeding the limit is below one in a trillion over five billion years at one billion independent fair-coin samples per second."
+  Else
+    info + #LF$ + "This even sample size gives exact whole heads up to the limit. Use .cfcomp to keep larger values too."
+  EndIf
+  ProcedureReturn info
+EndProcedure
+
+Procedure.s RawDataResult(flips.q, largest.d)
+  If flips & 1
+    ProcedureReturn ".data uses whole heads from " + CountText(flips >> 1) + ". The live results keep half steps."
+  EndIf
+  If largest > 65535
+    ProcedureReturn ".data stored deviations above 65,535 as 65,535. The live results keep the full values."
+  EndIf
+  ProcedureReturn ".data stored every deviation exactly."
+EndProcedure
+
+; Keep the main panel to two lines. The tooltip and click panel include
+; the complete format description even when saving is switched off.
+Procedure.s FormatSummary(width.i, flips.q)
+  Select width
+    Case #Adaptive    : ProcedureReturn "Adaptive, lossless"
+    Case #DirectWords : ProcedureReturn "16-bit, lossless"
+    Case 0            : ProcedureReturn Str(SampleBits(0, flips)) + "-bit packed, exact"
+    Case 2
+      If flips & 1 : ProcedureReturn "16-bit, whole heads" : EndIf
+      If flips <= #DATA_EVEN_GUARANTEE : ProcedureReturn "16-bit, exact" : EndIf
+      ProcedureReturn "16-bit, direct"
+  EndSelect
+  ProcedureReturn "32-bit, exact"
+EndProcedure
+
+Procedure.s FormatDetails(width.i, flips.q)
+  Select width
+    Case #Adaptive
+      ProcedureReturn ".cfcomp uses flips per sample and run length to choose how to save. Each group of up to 1,024 distances uses Rice coding or fixed bits, whichever takes fewer bytes. Half steps and outliers are preserved."
+    Case #DirectWords
+      ProcedureReturn ".cf16 stores one whole distance per 16-bit word. A word of 65,535 means the next four bytes hold the value. Add half a head for odd flip counts. The file is binary."
+    Case 0
+      ProcedureReturn "Fixed packing uses " + Str(SampleBits(0, flips)) + " bits per distance at this sample size. The flip count restores half steps. Old .cfpack files use this layout."
+    Case 2
+      ProcedureReturn RawDataDetails(flips)
+  EndSelect
+  ProcedureReturn ".cfdata uses four bytes per distance, measured in half heads. Divide by two to read the exact value. Use it with earlier Coinflip versions."
+EndProcedure
+
+Procedure.s SaveLimitDetails(*disk.SaveVolume, width.i, flips.q, samples.q = 0)
+  Protected cap.q = OutputCapacity(*disk\budget, width, flips)
+  Protected msg.s = *disk\folder + "  (" + *disk\fs + ")" + #LF$
+  msg + "Free " + CountText(*disk\available) + " bytes. Reserve " + DisplayFileSize(*disk\reserve) + "." + #LF$
+  msg + "Single-file ceiling " + CountText(*disk\ceiling) + " bytes." + #LF$
+  msg + "Save limit " + CountText(*disk\budget) + " bytes, up to " + CountText(cap) + " complete samples."
+  If samples > 0 And width < 0
+    msg + #LF$ + "Typical size " + DisplayFileSize(TypicalFileBytes(samples, width, flips)) +
+          ". Upper bound for this sample count " + DisplayFileSize(MaxFileBytes(samples, width, flips)) + "."
+  EndIf
+  If width = 4 Or width = #DirectWords
+    msg + #LF$ + "Choose .cfcomp beside Save sample data to save space."
+  EndIf
+  ProcedureReturn msg
 EndProcedure
 
 Procedure.s NormalizeAnalysisMode(mode.s)
@@ -5071,10 +5500,105 @@ Procedure.q BlockSamples(threads.q, inst.q, runs.q)
   ProcedureReturn threads * inst * runs
 EndProcedure
 
+; Keep the combo, save dialog and extensions in the same order.
+; .cfpack is the original name for the lossless CFPACK1 format.
+Enumeration
+  #OutputCompact
+  #OutputWords
+  #OutputExact
+  #OutputLegacy
+EndEnumeration
+
+Procedure.s OutputExtension(choice.i)
+  Select choice
+    Case #OutputWords  : ProcedureReturn ".cf16"
+    Case #OutputExact  : ProcedureReturn ".cfdata"
+    Case #OutputLegacy : ProcedureReturn ".data"
+  EndSelect
+  ProcedureReturn ".cfcomp"
+EndProcedure
+
+Procedure.i OutputFormatIndex(path.s)
+  Select LCase(GetExtensionPart(path))
+    Case "cfcomp", "cfpack" : ProcedureReturn #OutputCompact
+    Case "cf16"             : ProcedureReturn #OutputWords
+    Case "cfdata"           : ProcedureReturn #OutputExact
+    Case "data"             : ProcedureReturn #OutputLegacy
+  EndSelect
+  ProcedureReturn -1
+EndProcedure
+
 Procedure.i OutputWidthBytes(path.s)
-  If LCase(GetExtensionPart(path)) = "data" : ProcedureReturn 2 : EndIf
+  Select OutputFormatIndex(path)
+    Case #OutputCompact
+      If LCase(GetExtensionPart(path)) = "cfpack" : ProcedureReturn 0 : EndIf
+      ProcedureReturn #Adaptive
+    Case #OutputWords   : ProcedureReturn #DirectWords
+    Case #OutputLegacy  : ProcedureReturn 2
+  EndSelect
   ProcedureReturn 4
 EndProcedure
+
+Procedure.s WithOutputFormat(path.s, choice.i)
+  Protected ext.s = GetExtensionPart(path)
+  If ext <> "" : path = Left(path, Len(path) - Len(ext) - 1) : EndIf
+  If Right(path, 1) = "." : path = Left(path, Len(path) - 1) : EndIf
+  ProcedureReturn path + OutputExtension(choice)
+EndProcedure
+
+; Find an unused name for the selected format, including after Stop.
+Procedure.s GetDefaultOutputFilePath()
+  Protected prefix.s = GetUserDirectory(#PB_Directory_Documents) + "Coinflip_" + #ProgramVersion$ + "_" + FormatDate("%yyyy%mm%dd_%hh%ii%ss", Date())
+  Protected ext.s = OutputExtension(GetGadgetState(#G_OutputFormat))
+  Protected name.s = prefix + ext, i.i
+  While FileSize(name) <> -1
+    i + 1
+    name = prefix + "_" + Str(i) + ext
+  Wend
+  ProcedureReturn name
+EndProcedure
+
+; A recognised typed suffix selects the format. Leave an unfinished path
+; alone while typing and apply the selected suffix for estimates and Start.
+Procedure.s SelectedOutputPath()
+  Protected path.s = Trim(GetGadgetText(#G_OutputPath))
+  If path = "" : ProcedureReturn GetDefaultOutputFilePath() : EndIf
+  If GetExtensionPart(path) = ""
+    ProcedureReturn WithOutputFormat(path, GetGadgetState(#G_OutputFormat))
+  EndIf
+  ProcedureReturn path
+EndProcedure
+
+Procedure SyncOutputFormat()
+  Protected choice.i = OutputFormatIndex(Trim(GetGadgetText(#G_OutputPath)))
+  If choice >= 0 And choice <> GetGadgetState(#G_OutputFormat)
+    SetGadgetState(#G_OutputFormat, choice)
+  EndIf
+EndProcedure
+
+Procedure ApplyOutputFormat()
+  If simulationIsRunning : ProcedureReturn : EndIf
+  Protected choice.i = GetGadgetState(#G_OutputFormat)
+  Protected path.s = Trim(GetGadgetText(#G_OutputPath))
+  If choice < 0 : ProcedureReturn : EndIf
+  If path = ""
+    path = GetDefaultOutputFilePath()
+  Else
+    path = WithOutputFormat(path, choice)
+  EndIf
+  If path <> GetGadgetText(#G_OutputPath) : SetGadgetText(#G_OutputPath, path) : EndIf
+EndProcedure
+
+Procedure.s OutputDialogPath(path.s, previous.s, choice.i)
+  ; Windows can retain the suggested suffix when a new filter is chosen.
+  Protected ext.s = LCase(GetExtensionPart(path))
+  If choice < 0 : choice = GetGadgetState(#G_OutputFormat) : EndIf
+  If ext = "" Or (choice <> OutputFormatIndex(previous) And ext = LCase(GetExtensionPart(previous)))
+    ProcedureReturn WithOutputFormat(path, choice)
+  EndIf
+  ProcedureReturn path
+EndProcedure
+
 ; Parse integer from a gadget text field.
 Procedure.q ParseIntQFromGadget(gadget.i, defaultValue.q)
   ProcedureReturn ParseIntQFromString(GetGadgetText(gadget), defaultValue)
@@ -5278,14 +5802,16 @@ Procedure.s SpeedKey(threads.q, flips.q, writing.i)
   Protected key.s = Str(threads) + "|" + Str(flips) + "|" + Str(sampler) + "|" + Str(GetGadgetState(#G_LiveGraph))
   If sampler = #MODE_BINOMIAL
     key + "|B" + Str(method)
+    ; Do not train the new samplers on measurements from the old 32-bit paths.
+    If method <> 2 : key + "p52" : EndIf
     If method = 2 : key + "|" + Str(ParseIntQFromGadget(#G_BinomK, 0)) : EndIf
   Else
     key + "|K" + Str(GetGadgetState(#G_ForceKernel))
   EndIf
   key + "|" + Str(ParseIntQFromGadget(#G_LocalBatch, 0)) + "|" + Str(ParseIntQFromGadget(#G_Instances, 0))
   If writing
-    key + "|W" + StringFingerprint(LCase(GetPathPart(GetGadgetText(#G_OutputPath))), #PB_Cipher_SHA2, 256)
-    key + "|" + Str(OutputWidthBytes(GetGadgetText(#G_OutputPath))) + "|" + Str(ParseIntQFromGadget(#G_BufferMiB, 0))
+    key + "|W" + StringFingerprint(LCase(GetPathPart(SelectedOutputPath())), #PB_Cipher_SHA2, 256)
+    key + "|" + Str(OutputWidthBytes(SelectedOutputPath())) + "|" + Str(ParseIntQFromGadget(#G_BufferMiB, 0))
   EndIf
   ProcedureReturn key
 EndProcedure
@@ -5410,7 +5936,7 @@ Procedure.d InitialSpeedFactor(key.s, seconds.d, machine.s)
   Select key
     Case "24|350757|0|1|K5|10000|10000"
       shortFactor = 0.984692 : longFactor = shortFactor
-    Case "576|350757|1|1|B0|10000|10000"
+    Case "576|350757|1|1|B0|10000|10000", "576|350757|1|1|B0p52|10000|10000"
       shortFactor = 0.963951 : longFactor = 0.954787
     Default
       ProcedureReturn 1.0
@@ -5536,15 +6062,106 @@ Procedure.s CltLimitText(n.q, k.q, threshold.q)
   ProcedureReturn label
 EndProcedure
 
-Procedure UpdateCltLimit()
-  If SelectedSampler() <> #MODE_BINOMIAL Or GetGadgetState(#G_BinomMethod) <> 2 : ProcedureReturn : EndIf
-  Protected label.s = CltLimitText(ParseIntQFromGadget(#G_Flips, -1), ParseIntQFromGadget(#G_BinomK, -1), ParseIntQFromGadget(#G_PlotThreshold, -1))
+; First point on the actual 52-bit grid strictly inside a BTPE tail.
+; Search after multiplication to account for rounding at the boundary.
+Procedure.q FirstTailPoint(boundary.d, scale.d)
+  Protected lo.q, hi.q = #LSR_MASK_12, mid.q
+  While lo < hi
+    mid = (lo + hi) >> 1
+    If ((mid + 0.5) * #OPEN_SCALE) * scale > boundary
+      hi = mid
+    Else
+      lo = mid + 1
+    EndIf
+  Wend
+  ProcedureReturn lo
+EndProcedure
+
+; Conservative upper bound in displayed heads. Stop at the largest
+; selectable threshold. No change to the generated samples or thresholds.
+; Compare relative binomial mass with the smallest possible acceptance
+; ordinate at each distance. Past the centre the mass falls more steeply
+; than either tail envelope. Allow for roundoff in the log-factorial test.
+Procedure.i ExactHeadBound(n.q, method.i)
+  Protected last.i = MinIntValue(n >> 1, 65535)
+  If n <= 20 : ProcedureReturn last : EndIf
+  If method = #METHOD_ASM : method = 0 : EndIf
+  If method = 0 And n <= #SMALL_BINOMIAL : method = 1 : EndIf
+  Protected lower.i = n >> 1, upper.i = n - lower, d.i
+  Protected e.BtpeEnvelope, firstLeft.q, firstRight.q
+  Protected.d lmin, rmin, leftV, rightV, a, b, alpha, scale, us, dist, t, ratio = 1.0
+  If method = 0
+    BuildEnvelope(n, @e)
+    firstLeft = FirstTailPoint(e\p2, e\p4)
+    firstRight = FirstTailPoint(e\p3, e\p4)
+    lmin = (((firstLeft + 0.5) * #OPEN_SCALE) * e\p4 - e\p2) * e\xll
+    rmin = (((firstRight + 0.5) * #OPEN_SCALE) * e\p4 - e\p3) * e\xlr
+  Else
+    ; For BTRD the outer branch scales the second draw by v_r. BTRS
+    ; uses an unscaled draw. Bound both with the far edge of the bin.
+    b = 1.15 + 2.53 * Sqr(0.25 * n)
+    a = -0.0873 + 0.0248 * b + 0.005
+    alpha = (2.83 + 5.1 / b) * Sqr(0.25 * n)
+    scale = #OPEN_MIN * alpha
+    If method = 1 : scale * (0.92 - 4.2 / b) : EndIf
+  EndIf
+  For d = 1 To last
+    ratio = ratio * (lower - d + 1) / (upper + d)
+    If ratio > 1.0e-12 : Continue : EndIf
+    If method = 0
+      ; Left uses floor(xl + log(v)/xll), right floor(xr - log(v)/xlr).
+      leftV = Exp((lower - d - e\xl) * e\xll)
+      rightV = Exp((e\xr - upper - d - 1) * e\xlr)
+      If leftV < #OPEN_MIN : leftV = #OPEN_MIN : EndIf
+      If rightV < #OPEN_MIN : rightV = #OPEN_MIN : EndIf
+      If ratio * 1.000001 < lmin * leftV And ratio * 1.000001 < rmin * rightV : ProcedureReturn d - 1 : EndIf
+    Else
+      ; Invert distance = (0.5 - us) * (2*a/us + b) stably.
+      dist = d + 0.5 + Bool(n & 1) * 0.5
+      t = dist + 2 * a - 0.5 * b
+      us = 2 * a / (Sqr(t * t + 4 * a * b) + t)
+      If ratio * 1.000001 < scale / (a / (us * us) + b) : ProcedureReturn d - 1 : EndIf
+    EndIf
+  Next
+  ProcedureReturn last
+EndProcedure
+
+Procedure.i SamplerHeadBound(n.q, sampler.i, method.i, k.i)
+  Static cachedN.q, cachedMethod.i, cachedBound.i
+  If n < 1 Or n > #MAX_FLIPS : ProcedureReturn -1 : EndIf
+  ; Counting bits has no rejection envelope. Only the physical maximum
+  ; is asserted. A finite pseudorandom stream cannot certify every outcome.
+  If sampler <> #MODE_BINOMIAL : ProcedureReturn n >> 1 : EndIf
+  If method = 2 : ProcedureReturn CltHeadLimit(n, k) : EndIf
+  If n <> cachedN Or method <> cachedMethod
+    cachedN = n : cachedMethod = method
+    cachedBound = ExactHeadBound(n, method)
+  EndIf
+  ProcedureReturn cachedBound
+EndProcedure
+
+Procedure.s RangeText(limit.i, threshold.i)
+  If limit < 0 : ProcedureReturn "Check sample size" : EndIf
+  If threshold > limit : ProcedureReturn CountText(threshold) + " unreachable  |  limit " + CountText(limit) : EndIf
+  If limit >= 65535 : ProcedureReturn "Upper bound at least 65,535 heads" : EndIf
+  ProcedureReturn "Upper bound  " + CountText(limit) + " heads"
+EndProcedure
+
+Procedure UpdateSamplerLimit()
+  If SelectedSampler() <> #MODE_BINOMIAL : ProcedureReturn : EndIf
+  Protected n.q = ParseIntQFromGadget(#G_Flips, -1), method.i = GetGadgetState(#G_BinomMethod)
+  Protected k.q = ParseIntQFromGadget(#G_BinomK, -1), threshold.q = ParseIntQFromGadget(#G_PlotThreshold, -1), label.s
+  If method = 2
+    label = CltLimitText(n, k, threshold)
+  Else
+    label = RangeText(SamplerHeadBound(n, #MODE_BINOMIAL, method, k), threshold)
+  EndIf
   If GetGadgetText(#G_CltLimit) <> label : SetGadgetText(#G_CltLimit, label) : EndIf
 EndProcedure
 
 Procedure UpdateDerivedInfo()
   If updatingPlan Or simulationIsRunning : ProcedureReturn : EndIf
-  UpdateCltLimit()
+  UpdateSamplerLimit()
   Protected threads.q, flips.q, inst.q, runs.q, totalSamples.q, bytes.q, unused.q
   Protected mode.i = SelectedPlan(), timed.i = ClockPlan(mode), saving.i = GetGadgetState(#G_SaveToFile)
   Protected seconds.q, speed.d, prefix.s, hint.s, error.s, gross.s, label.s, outputSummary.s = "Off"
@@ -5553,7 +6170,9 @@ Procedure UpdateDerivedInfo()
   runs  = ParseIntQFromGadget(#G_Runs, -1)
   flips = ParseIntQFromGadget(#G_Flips, -1)
   Protected custom.q = ParseIntQFromGadget(#G_CustomThreads, -1)
-  Protected width.i = OutputWidthBytes(GetGadgetText(#G_OutputPath))
+  SyncOutputFormat()
+  Protected planPath.s = SelectedOutputPath()
+  Protected width.i = OutputWidthBytes(planPath)
   threads = ResolveThreadCount(GetGadgetState(#G_ThreadPolicy), custom, SelectedSampler())
   updatingPlan = #True
   If flips < 1 Or flips > #MAX_FLIPS
@@ -5606,23 +6225,22 @@ Procedure UpdateDerivedInfo()
   EndIf
 
   If hint = "" : hint = "Speed not measured yet" : EndIf
+  If SelectedSampler() <> #MODE_BINOMIAL And ParseIntQFromGadget(#G_PlotThreshold, -1) > (flips >> 1)
+    hint = "Threshold unreachable for this sample size"
+  EndIf
   SetPlanHint(hint)
+  width = PreferredWidth(width, flips, totalSamples)
   If timed And speed <= 0
     DrawDerivedCanvas("Time" + #TAB$ + FormatDuration(seconds) + #LF$ + "Est. flips" + #TAB$ + "Test speed first" + #LF$ + "Stop" + #TAB$ + "Automatic")
-    If saving : outputSummary = "Unknown" : EndIf
+    outputSummary = "Unknown"
   Else
     gross = FlipText(totalSamples, flips)
     label = FormatNamedNumber(1.0 * totalSamples * flips)
-    If saving
-      If totalSamples > (#MAX_COUNT - #DATA_HEADER) / width
-        outputSummary = "Too large"
-      Else
-        bytes = totalSamples * width
-        If width = 4 : bytes + #DATA_HEADER : EndIf
-        outputSummary = DisplayFileSize(bytes)
-        If timed : outputSummary = "~ " + outputSummary : EndIf
-      EndIf
-    EndIf
+    ; Compare estimates before enabling disk access. Safety checks always
+    ; use the upper bound, independent of the displayed estimate.
+    bytes = MaxFileBytes(totalSamples, width, flips)
+    outputSummary = DisplayFileSize(TypicalFileBytes(totalSamples, width, flips))
+    If timed Or width < 0 : outputSummary = "~ " + outputSummary : EndIf
     If timed
       DrawDerivedCanvas(sampleLabel + #TAB$ + CountText(totalSamples) + #LF$ + flipLabel + #TAB$ + label + #LF$ + "Time" + #TAB$ + FormatDuration(seconds))
     Else
@@ -5630,9 +6248,36 @@ Procedure UpdateDerivedInfo()
       DrawDerivedCanvas(sampleLabel + #TAB$ + CountText(totalSamples) + #LF$ + flipLabel + #TAB$ + gross + #LF$ + "Run size" + #TAB$ + label)
     EndIf
   EndIf
-  Protected fileFormat.s = "Exact (.cfdata)"
-  If width = 2 : fileFormat = "Legacy (.data)" : EndIf
-  DrawOutputInfo("Format" + #TAB$ + fileFormat + #LF$ + "File size" + #TAB$ + outputSummary)
+  Protected fileFormat.s = FormatSummary(width, flips), formatLabel.s = "Format", sizeLabel.s = "If saved"
+  Protected explanation.s = FormatDetails(width, flips)
+  uiSaveSamples = totalSamples
+  GadgetToolTip(#G_OutputFormat, explanation)
+  If saving
+    Protected preview.SaveVolume, diskNote.s
+    If OutputFormatIndex(planPath) < 0
+      diskNote = "Choose .cfcomp, .cf16, .cfdata or .data."
+      fileFormat = "Check extension"
+    Else
+      diskNote = InspectSaveVolume(planPath, @preview)
+    EndIf
+    If diskNote = ""
+      formatLabel = preview\fs
+      diskNote = SaveLimitDetails(@preview, width, flips, totalSamples)
+      sizeLabel = "Size / limit"
+      If bytes < 0 Or bytes > preview\budget Or OutputCapacity(preview\budget, width, flips) = 0
+        sizeLabel = "Too large"
+        outputSummary = DisplayFileSize(bytes)
+      EndIf
+      outputSummary + " / " + DisplayFileSize(preview\budget)
+    Else
+      sizeLabel = "Check folder"
+      outputSummary = "Unavailable"
+    EndIf
+    GadgetToolTip(#G_OutputInfo, explanation + #LF$ + diskNote)
+  Else
+    GadgetToolTip(#G_OutputInfo, explanation + #LF$ + "Saving is off. Click for details. A ~ marks an estimate.")
+  EndIf
+  DrawOutputInfo(formatLabel + #TAB$ + fileFormat + #LF$ + sizeLabel + #TAB$ + outputSummary)
   updatingPlan = #False
 EndProcedure
 
@@ -5652,6 +6297,7 @@ Procedure DisableSettings(disable.i)
   DisableGadget(#G_BinomK, state)
   DisableGadget(#G_ForceKernel, state)
   DisableGadget(#G_SaveToFile, state)
+  DisableGadget(#G_OutputFormat, state)
   DisableGadget(#G_OutputPath, state)
   DisableGadget(#G_BrowsePath, state)
   DisableGadget(#G_ThreadPolicy, state)
@@ -5663,10 +6309,9 @@ Procedure ApplySamplerUIRules()
   DisableGadget(#G_BinomMethod, #False)
   DisableGadget(#G_BinomK, Bool(Not binomial Or GetGadgetState(#G_BinomMethod) <> 2))
   DisableGadget(#G_ForceKernel, binomial)
-  Protected clt.i = Bool(binomial And GetGadgetState(#G_BinomMethod) = 2)
-  HideGadget(#G_LblKernelHeader, clt)
-  HideGadget(#G_ForceKernel, clt)
-  HideGadget(#G_CltLimit, Bool(Not clt))
+  HideGadget(#G_LblKernelHeader, binomial)
+  HideGadget(#G_ForceKernel, binomial)
+  HideGadget(#G_CltLimit, Bool(Not binomial))
 EndProcedure
 
 ; Only rebuild the list when changing family. Remember each family's method.
@@ -5678,8 +6323,9 @@ Procedure PopulateMethods(family.i)
     AddGadgetItem(#G_BinomMethod, -1, "BTRD exact")
     AddGadgetItem(#G_BinomMethod, -1, "CLT approximation")
     AddGadgetItem(#G_BinomMethod, -1, "CPython exact (BG + BTRS)")
+    AddGadgetItem(#G_BinomMethod, -1, "BTPE x64 assembly")
     SetGadgetState(#G_BinomMethod, gLastBinomialMethod)
-    GadgetToolTip(#G_BinomMethod, "BTPE, BTRD and CPython sample the binomial distribution. CLT approximates it.")
+    GadgetToolTip(#G_BinomMethod, "BTPE and BTPE x64 assembly use the same samples for a fixed seed and worker count. CLT is approximate.")
   Else
     AddGadgetItem(#G_BinomMethod, -1, "xoshiro256++")
     AddGadgetItem(#G_BinomMethod, -1, "Buffered RandomData")
@@ -5786,7 +6432,7 @@ Procedure ApplyPlotUIRules()
   Protected threshold.q = ParseIntQFromGadget(#G_PlotThreshold, -1)
   If threshold >= 0 And threshold <= 65535 : configuredPlotThreshold = threshold : EndIf
   lastPlotThresholdText = GetGadgetText(#G_PlotThreshold)
-  UpdateCltLimit()
+  UpdateSamplerLimit()
   DisableGadget(#G_PlotThreshold, simulationIsRunning)
 
   ; The "Load data..." button is only meaningful when the simulator is NOT running.
@@ -5855,44 +6501,142 @@ Procedure SetPlotStatusLine(prefix.s, progress.i, etaSeconds.d, throughputFlipsP
 EndProcedure
 
 ; =============================================================================
-; Load a saved .cfdata or .data file while the simulator is stopped
+; Load exact, compact or legacy samples while the simulator is stopped
 ; - Validates the header and all samples before replacing the displayed data.
 ; - Computes mean, std-dev (Welford), max, and count >= threshold
 ; - Stores the stats into the same globals used by the live plot
 ; =============================================================================
+; Decode one bounded block. Return its byte length or zero on invalid data.
+; The reader consumes at most 32 bits per code, even with a corrupt prefix.
+Procedure.i DecodeRiceBlock(*src, available.i, count.i, bits.i, *dest)
+  If available < 2 : ProcedureReturn 0 : EndIf
+  Protected tag.i = PeekA(*src), raw.i = Bool(tag >= 128), k.i = tag & 127
+  Protected i.i, pos.i = 1, used.i, word.q, q.i, v.q, mask.q
+  If k > bits Or (raw And k = 0) Or (Not raw And k >= bits) : ProcedureReturn 0 : EndIf
+  mask = (1 << k) - 1
+  For i = 0 To count - 1
+    While used < 32 And pos < available
+      word | (PeekA(*src + pos) << used)
+      used + 8 : pos + 1
+    Wend
+    q = 0
+    If Not raw
+      While (word & 1) = 0
+        If used <= k Or q >= 31 - k : ProcedureReturn 0 : EndIf
+        q + 1 : word >> 1 : used - 1
+      Wend
+      word >> 1 : used - 1
+    EndIf
+    If used < k : ProcedureReturn 0 : EndIf
+    v = (q << k) | (word & mask)
+    If v >= (1 << bits) : ProcedureReturn 0 : EndIf
+    PokeL(*dest + i * 4, v)
+    word >> k : used - k
+  Next
+  ; Any complete prefetched bytes belong to the next block.
+  If word & ((1 << (used % 8)) - 1) : ProcedureReturn 0 : EndIf
+  pos - used / 8
+  If pos > 1 + (count * bits + 7) / 8 : ProcedureReturn 0 : EndIf
+  ProcedureReturn pos
+EndProcedure
+
 Procedure.s ReadDeviationFile(filePath.s)
   Protected file.i, remaining.q, count.q, width.i = OutputWidthBytes(filePath)
   Protected n.q, v.i, sample.d, mean.d, m2.d, delta.d, largest.d
   Protected bytes.i, offset.i, *buf, issue.s
+  Protected expectedCount.q, bits.i, mask.q, pending.i, word.q, magic.q = #DATA_MAGIC
   Protected Dim bins.q(65535)
   If @bins() = 0 : ProcedureReturn "Could not allocate histogram." : EndIf
 
   file = ReadFile(#PB_Any, filePath)
   If file = 0 : ProcedureReturn "Could not open the data file." : EndIf
   remaining = Lof(file)
-  If width = 4
-    If remaining < #DATA_HEADER Or ReadQuad(file) <> #DATA_MAGIC
-      issue = "Invalid Coinflip header. Use .data for a legacy raw file."
+  Protected actualMagic.q, take.i, readSize.i, decoded.i, blockSize.i, blockPos.i
+  Protected Dim blockValues.l(#RICE_BLOCK - 1)
+  If width <> 2
+    If remaining >= HeaderBytes(width) : actualMagic = ReadQuad(file) : EndIf
+    ; Older .cfcomp files and small new runs may have a CFPACK1 header.
+    If width = #Adaptive And actualMagic = #PACK_MAGIC : width = 0 : EndIf
+    Select width
+      Case 0            : magic = #PACK_MAGIC
+      Case #Adaptive    : magic = #RICE_MAGIC
+      Case #DirectWords : magic = #WORD_MAGIC
+    EndSelect
+    If actualMagic <> magic
+      issue = "Invalid Coinflip header or wrong filename extension."
     Else
       n = ReadQuad(file)
-      If n < 1 Or n > #MAX_FLIPS : issue = "Invalid sample size in header." : EndIf
+      If n < 1 Or n > #MAX_FLIPS
+        issue = "Invalid sample size in header."
+      ElseIf width <= 0
+        expectedCount = ReadQuad(file)
+        bits = SampleBits(0, n)
+        mask = (1 << bits) - 1
+        If expectedCount < 1 Or remaining > MaxFileBytes(expectedCount, width, n)
+          issue = "Invalid sample count or file length."
+        ElseIf width = 0 And remaining <> SavedBytes(expectedCount, bits, #PACK_HEADER)
+          issue = "Invalid compact sample count or file length."
+        ElseIf width = #DirectWords And (remaining % 2 Or expectedCount > (remaining - #PACK_HEADER) / 2)
+          issue = "Incomplete 16-bit file."
+        EndIf
+      EndIf
     EndIf
-    remaining - #DATA_HEADER
+    remaining - HeaderBytes(width)
   EndIf
-  If issue = "" And (remaining < width Or remaining % width <> 0)
-    issue = "Empty file or incomplete sample."
+  If issue = "" And width > 0
+    If remaining < width Or remaining % width <> 0 : issue = "Empty file or incomplete sample." : EndIf
   EndIf
   *buf = AllocateMemory(1048576)
   If *buf = 0 : issue = "Could not allocate the read buffer." : EndIf
   While issue = "" And remaining > 0
-    bytes = MinIntValue(remaining, 1048576)
-    If ReadData(file, *buf, bytes) <> bytes
+    ; Retain the unfinished record when a block or extended word straddles
+    ; the 1 MiB input buffer. The inner loop always consumes complete blocks.
+    bytes - offset
+    If bytes > 0 : MoveMemory(*buf + offset, *buf, bytes) : EndIf
+    readSize = MinIntValue(remaining, 1048576 - bytes)
+    If readSize < 1 Or ReadData(file, *buf + bytes, readSize) <> readSize
       issue = "The file could not be read completely."
       Break
     EndIf
-    offset = 0
-    While offset < bytes
-      If width = 4
+    remaining - readSize : bytes + readSize : offset = 0
+    While offset < bytes Or blockPos < blockSize Or (width = 0 And count < expectedCount And pending >= bits)
+      If width < 0
+        If count >= expectedCount : issue = "Unexpected trailing data." : Break : EndIf
+        If width = #Adaptive
+          If blockPos = blockSize
+            take = MinIntValue(#RICE_BLOCK, expectedCount - count)
+            If remaining And bytes - offset < 1 + (take * bits + 7) / 8 : Break : EndIf
+            decoded = DecodeRiceBlock(*buf + offset, bytes - offset, take, bits, @blockValues())
+            If decoded = 0 : issue = "Invalid adaptive block or padding." : Break : EndIf
+            offset + decoded : blockSize = take : blockPos = 0
+          EndIf
+          v = blockValues(blockPos) : blockPos + 1
+        Else
+          If remaining And bytes - offset < 6 : Break : EndIf
+          If bytes - offset < 2 : issue = "Missing 16-bit value." : Break : EndIf
+          v = PeekU(*buf + offset) : offset + 2
+          If v = #WORD_ESCAPE
+            If bytes - offset < 4 : issue = "Missing extended value." : Break : EndIf
+            v = PeekL(*buf + offset) : offset + 4
+            If v < #WORD_ESCAPE : issue = "Invalid extended value." : Break : EndIf
+          EndIf
+        EndIf
+        If v < 0 Or v > (n >> 1) : issue = "Deviation exceeds sample size." : Break : EndIf
+        sample = v + Bool(n & 1) * 0.5
+      ElseIf width = 0
+        ; Accumulate only enough bytes for the next value. Keep residual
+        ; bits across read buffers. The parity comes from the flip count.
+        If count >= expectedCount : issue = "Unexpected compact data." : Break : EndIf
+        While pending < bits And offset < bytes
+          word | (PeekA(*buf + offset) << pending)
+          pending + 8 : offset + 1
+        Wend
+        If pending < bits : Break : EndIf
+        v = ((word & mask) << 1) | (n & 1)
+        If v > n : issue = "Invalid compact deviation." : Break : EndIf
+        word >> bits : pending - bits
+        sample = v * 0.5
+      ElseIf width = 4
         v = PeekL(*buf + offset)
         If v < 0 Or v > n Or (v & 1) <> (n & 1)
           issue = "Invalid deviation in the data file."
@@ -5908,10 +6652,12 @@ Procedure.s ReadDeviationFile(filePath.s)
       mean + delta / count
       m2 + delta * (sample - mean)
       If sample > largest : largest = sample : EndIf
-      offset + width
+      If width > 0 : offset + width : EndIf
     Wend
-    remaining - bytes
   Wend
+  If width <= 0 And issue = "" And (count <> expectedCount Or word <> 0)
+    issue = "Invalid compact data or padding."
+  EndIf
   If *buf : FreeMemory(*buf) : EndIf
   CloseFile(file)
   If issue <> "" : ProcedureReturn issue : EndIf
@@ -6375,10 +7121,11 @@ Procedure LogFairComparison(n.q, samples.q, maximum.d, threshold.i, elapsed.d, s
   EndIf
   LogLine("Maximum percentile | " + percentile + " of runs would finish at or below this maximum.")
   LogLine("Threshold " + CountText(threshold) + " or more | one sample " + ChanceText(ref\thresholdOne) + " | whole run " + ChanceText(ref\thresholdRun))
-  If configuredSamplerMode = #MODE_BINOMIAL And configuredBinomialMethod = 2
-    LogLine("Fair-coin average wait at this sample rate | " + MeanWaitText(ref\thresholdOne, samples * 1000.0 / elapsed))
+  Protected bound.i = SamplerHeadBound(n, configuredSamplerMode, configuredBinomialMethod, configuredBinomialCltK)
+  If threshold > bound
+    LogLine("Fair-coin average wait | model only, threshold unreachable by this sampler")
   Else
-    LogLine("Average wait for a threshold hit at this speed | " + MeanWaitText(ref\thresholdOne, samples * 1000.0 / elapsed))
+    LogLine("Fair-coin average wait at this sample rate | " + MeanWaitText(ref\thresholdOne, samples * 1000.0 / elapsed))
   EndIf
 EndProcedure
 
@@ -6550,6 +7297,10 @@ Procedure.s BuildLogAnalysisSummary(logText.s)
         r\chance = payload
       ElseIf LogPayloadHasLabel(payload, "Threshold ")
         r\threshold = payload
+      ElseIf LogPayloadHasLabel(payload, "Sampler range:")
+        r\reach = LogPayloadValue(payload, "Sampler range:")
+      ElseIf LogPayloadHasLabel(payload, "Fair-coin average wait")
+        r\waitModel = payload
       ElseIf LogPayloadHasLabel(payload, "Absolute deviation:")
         r\observed = LogPayloadValue(payload, "Absolute deviation:")
       EndIf
@@ -6573,6 +7324,7 @@ Procedure.s BuildLogAnalysisSummary(logText.s)
   report + #LF$ + "Largest distance from halfway  " + Trim(ReplaceString(StringField(last\result, 1, "|"), "max ", "")) +
             "  (" + FormatSD(latestZ) + sigmaUnit + ")" + #LF$
   If last\observed <> "" : report + "Distances  " + last\observed + #LF$ : EndIf
+  If last\reach <> "" : report + last\reach + #LF$ : EndIf
   If FindString(last\mode, "CLT K=")
     testK = Val(Mid(last\mode, FindString(last\mode, "CLT K=") + 6))
     cutoff = ParseIntQFromString(StringField(last\threshold, 2, " "), -1)
@@ -6584,6 +7336,7 @@ Procedure.s BuildLogAnalysisSummary(logText.s)
     If last\comparison <> "" : report + last\comparison + #LF$ : EndIf
     If last\chance <> "" : report + last\chance + #LF$ : EndIf
     If last\threshold <> "" : report + last\threshold + #LF$ : EndIf
+    If last\waitModel <> "" : report + last\waitModel + #LF$ : EndIf
     report + "A maximum alone cannot establish fairness or rank method accuracy." + #LF$
   EndIf
 
@@ -6783,20 +7536,6 @@ EndProcedure
 ; Returns the default output file path used when "Save sample data"
 ; is enabled and the Output Path field is empty.
 ;
-; Stamp the filename with the program version so different
-; builds do not overwrite each other's results.
-; Pick an unused name in the user's Documents folder.
-; =============================================================
-Procedure.s GetDefaultOutputFilePath()
-  Protected prefix.s = GetUserDirectory(#PB_Directory_Documents) + "Coinflip_" + #ProgramVersion$ + "_" + FormatDate("%yyyy%mm%dd_%hh%ii%ss", Date())
-  Protected name.s = prefix + ".cfdata", i.i
-  While FileSize(name) <> -1
-    i + 1
-    name = prefix + "_" + Str(i) + ".cfdata"
-  Wend
-  ProcedureReturn name
-EndProcedure
-
 Procedure.s InstalledTextFilePath(fileName.s)
   Protected path.s = GetPathPart(ProgramFilename()) + fileName
 
@@ -6856,7 +7595,7 @@ Procedure ShowAbout()
               "count from halfway, assuming independent fair flips." + #LF$ + #LF$ +
               "Binomial draws a heads count. Bit-Exact counts generated bits." + #LF$ +
               "Use an exact method for rare events. CLT is approximate." + #LF$ + #LF$ +
-              "The display drops half steps. Statistics and .cfdata preserve them." + #LF$ +
+              "Statistics, .cfcomp, .cf16 and .cfdata keep half steps." + #LF$ +
               "See Help for the manual, original paper and source notes."
 
   ShowTextDialog("About", aboutText)
@@ -7205,6 +7944,7 @@ Procedure ResetToDefaults()
   binomialGraphChoice = #DEFAULT_LIVE_GRAPH
   SetGadgetState(#G_LiveGraph, #DEFAULT_LIVE_GRAPH)
   SetGadgetState(#G_SaveToFile, #SAVE_TO_FILE)
+  SetGadgetState(#G_OutputFormat, #OutputCompact)
   SetGadgetText(#G_OutputPath, GetDefaultOutputFilePath())
 
   SetGadgetState(#G_ThreadPolicy, #THREAD_POLICY_AUTO)
@@ -7546,12 +8286,13 @@ EndProcedure
 ; Equal time steps under gravity give equal horizontal spacing and a
 ; parabolic change in height. The coin turns a fifth of a turn per step.
 Procedure DrawCoinToss(image.i, x.i, y.i, w.i, h.i, em.i)
-  If h < 4 * em Or w < 8 * em : ProcedureReturn : EndIf
+  If h < 2 * em Or w < 5 * em : ProcedureReturn : EndIf
   Protected scale.d = w / 364.0
   If h / 160.0 < scale : scale = h / 160.0 : EndIf
   Protected i.i, t.d, cx.d, cy.d, accent.i = uiAccent | $FF000000
   If Not StartVectorDrawing(ImageVectorOutput(image)) : ProcedureReturn : EndIf
-  TranslateCoordinates(x + (w - 364 * scale) / 2.0, y + (h - 160 * scale) / 2.0)
+  ; Anchor the illustration to the bottom margin as the window grows.
+  TranslateCoordinates(x + (w - 364 * scale) / 2.0, y + h - 160 * scale)
   ; The origin is at the upper right. Distance increases towards the left.
   TranslateCoordinates(364 * scale, 0)
   ScaleCoordinates(-scale, scale)
@@ -7657,9 +8398,9 @@ Procedure DrawDistributionPlot(*plot.DistributionFrame, ghost.i)
     ElseIf simulationIsRunning And runLiveGraphEnabled
       source = "Live samples"
     Else
-      source = "Last graphed run"
+      source = "Final results"
     EndIf
-    If liveGraphEnabled = 0 : source = "Graph off   /   " + source : EndIf
+    If liveGraphEnabled = 0 : source = "Live off   /   " + source : EndIf
     If gFontHeading : DrawingFont(FontID(gFontHeading)) : EndIf
     Protected title.s = "Absolute deviation in heads"
     Protected spare.i = paneX - 2 * pad - TextWidth(title + "    ")
@@ -7683,7 +8424,8 @@ Procedure DrawDistributionPlot(*plot.DistributionFrame, ghost.i)
       limitZ = FormatSD((*plot\threshold - mean) / *plot\stdDev) + " SD"
     EndIf
     If *plot\countAboveThreshold : frequency = "1 in " + FormatNumber(*plot\sampleCount / *plot\countAboveThreshold, 0, ".", ",") : EndIf
-    Protected row.i = MaxIntValue(em, MinIntValue(em * 8 / 5, (h - 2 * em) / 8))
+    ; Eight evenly spaced rows leave a strip for the toss, even at fixed zoom.
+    Protected row.i = MaxIntValue(em, MinIntValue(em * 8 / 5, (2 * h - 14 * em) / 15))
     y = 2 * em + (row - em) / 2
     Line(sx, em * 7 / 4, sw, 1, uiRule)
     DrawStatistic(sx, y, sw, "Samples", CountText(*plot\sampleCount), uiInk) : y + row
@@ -7779,14 +8521,21 @@ Procedure DrawDistributionPlot(*plot.DistributionFrame, ghost.i)
     EndIf
     ; Keep the headings and illustration crisp. Fade only the old data,
     ; then draw the status on the same offscreen image before presenting it.
-    If ghost Or *plot\sampleCount = 0
+    If ghost Or Not liveGraphEnabled
+      DrawingMode(#PB_2DDrawing_AlphaBlend)
       If ghost
-        DrawingMode(#PB_2DDrawing_AlphaBlend)
         Box(0, 2 * em, w, h - 2 * em, RGBA(255, 255, 255, 135))
-        DrawingMode(#PB_2DDrawing_Transparent)
+      Else
+        ; Live is unchecked. Fade the graph only so the final figures
+        ; stay readable. Toggling the box restores the full colour.
+        Box(0, 2 * em, paneX, h - 2 * em, RGBA(255, 255, 255, 112))
       EndIf
+      DrawingMode(#PB_2DDrawing_Transparent)
+    EndIf
+    If ghost Or *plot\sampleCount = 0
       Protected notice.s = "No samples collected"
       If simulationIsRunning And runLiveGraphEnabled : notice = "Waiting for samples..." : EndIf
+      If simulationIsRunning And Not runLiveGraphEnabled : notice = "Graph updates at finish" : EndIf
       Protected badgeW.i = TextWidth(notice) + 2 * em
       x = (paneX - badgeW) / 2
       y = y0 + (graphH - 2 * em) / 2
@@ -7820,6 +8569,8 @@ Procedure UpdateDistributionPlot()
   EndIf
 
   count = deviationStatsCount
+  ; Never expose a partly merged end-of-run histogram during a resize.
+  If simulationIsRunning And Not runLiveGraphEnabled : count = 0 : EndIf
   If count > 0
     plot\sampleCount = count
     plot\mean = deviationStatsMean
@@ -8096,7 +8847,9 @@ Procedure ApplyLayout()
   ResizeGadget(#G_Derived, col1X, summaryY, col1W, summaryBottom - summaryY)
 
   ResizeGadget(#G_LblOutputHeader, col2X, secondY + pad, col2W, titleH)
-  ResizeGadget(#G_SaveToFile, col2X, secondRow, col2W, rowH)
+  ; Align the format with the buffer field and keep the full check label.
+  ResizeGadget(#G_SaveToFile, col2X, secondRow, col2W - inputW - gapX, rowH)
+  ResizeGadget(#G_OutputFormat, col2X + col2W - inputW, secondRow, inputW, rowH)
   ResizeGadget(#G_OutputPath, col2X, secondRow + rowStep, col2W - browseW - gapX, rowH)
   ResizeGadget(#G_BrowsePath, col2X + col2W - browseW, secondRow + rowStep, browseW, rowH)
   PlaceField(#G_LblBufferMiB, #G_BufferMiB, col2X, secondRow + 2 * rowStep, col2W, inputW)
@@ -8409,25 +9162,47 @@ Procedure ShutdownWorkerPool()
   EndIf
 EndProcedure
 
-Procedure.i OpenRunOutput(path.s, replace.i)
-  ; Create a temporary sibling so the final rename stays on one volume.
-  Protected tmp.s = Space(1024), dir.s = GetPathPart(path)
-  If dir = "" : dir = GetCurrentDirectory() : EndIf
-  outputFailed = 0
-  outputBytesUsed = 0
+Procedure.i OpenRunOutput(path.s, replace.i, requested.q = 0)
+  ; Preflight again after any dialogs. Never count space from an existing
+  ; destination since the temporary file and old file must coexist.
+  Protected tmp.s = Space(1024), dir.s, ok.i, magic.q = #DATA_MAGIC
+  outputFailed = #False : outputIssue = InspectSaveVolume(path, @saveDisk)
+  If outputIssue <> "" : ProcedureReturn #False : EndIf
+  outputSampleBytes = PreferredWidth(OutputWidthBytes(path), configuredFlipsPerSample, requested)
+  outputHeaderBytes = HeaderBytes(outputSampleBytes)
+  outputBits = SampleBits(outputSampleBytes, configuredFlipsPerSample)
+  Protected maxSamples.q = OutputCapacity(saveDisk\budget, outputSampleBytes, configuredFlipsPerSample)
+  If maxSamples < 1 Or requested > maxSamples
+    outputIssue = "Insufficient space or file limit exceeded. The destination now allows " + CountText(maxSamples) + " samples."
+    ProcedureReturn #False
+  EndIf
+  If requested > 0 Or ClockPlan(runPlan) : runLimit = MinIntValue(runLimit, maxSamples) : EndIf
+  riceCount = 0 : encodedSamples = 0 : encodedBytes = 0
+  outputWritten = 0 : outputBytesUsed = 0 : packedPending = 0 : packedWord = 0
   outputReplaceAllowed = replace
-  outputSampleBytes = OutputWidthBytes(path)
-  outputHeaderBytes = 0
+  outputTempPath = ""
+  dir = GetPathPart(FullOutputPath(path))
   *outputBuffer = AllocateMemory(configuredOutputBufferSizeBytes, #PB_Memory_NoClear)
   If *outputBuffer = 0 : ProcedureReturn #False : EndIf
   If GetTempFileName_(dir, "CFL", 0, @tmp)
     outputTempPath = PeekS(@tmp)
-    outputFile = CreateFile(#PB_Any, outputTempPath)
+    outputFile = CreateFile(#PB_Any, outputTempPath, #PB_File_NoBuffering)
     If outputFile
-      If outputSampleBytes = 2 : ProcedureReturn #True : EndIf
-      outputHeaderBytes = #DATA_HEADER
-      If WriteQuad(outputFile, #DATA_MAGIC) And WriteQuad(outputFile, configuredFlipsPerSample)
-        ProcedureReturn #True
+      If LCase(GetPathPart(PhysicalSavePath(FileID(outputFile)))) = LCase(saveDisk\folder)
+        If outputHeaderBytes = 0 : ProcedureReturn #True : EndIf
+        Select outputSampleBytes
+          Case 0            : magic = #PACK_MAGIC
+          Case #Adaptive    : magic = #RICE_MAGIC
+          Case #DirectWords : magic = #WORD_MAGIC
+        EndSelect
+        If CheckWriteSpace(outputHeaderBytes)
+          ok = Bool(WriteQuad(outputFile, magic) And WriteQuad(outputFile, configuredFlipsPerSample))
+          If ok And outputSampleBytes <= 0 : ok = WriteQuad(outputFile, 0) : EndIf
+          If ok
+            outputWritten = outputHeaderBytes
+            ProcedureReturn #True
+          EndIf
+        EndIf
       EndIf
       CloseFile(outputFile)
       outputFile = 0
@@ -8440,16 +9215,38 @@ Procedure.i OpenRunOutput(path.s, replace.i)
 EndProcedure
 
 Procedure.i CommitRunOutput(samples.q)
-  ; Only the UI calls this, after the last worker released its file lock.
-  Protected expected.q = outputHeaderBytes + samples * outputSampleBytes
-  Protected flags.i = $8 ; MOVEFILE_WRITE_THROUGH
+  ; No worker can append after this point. The last compact byte is padded
+  ; with zero bits. Record the actual count, including a user's early Stop.
+  Protected expected.q = SavedBytes(samples, outputBits, outputHeaderBytes)
+  Protected flags.i = $8, tail.i = (packedPending + 7) / 8
+  If outputSampleBytes < 0 And Not outputFailed And Not fatalErrorFlag
+    If riceCount : AppendRiceBlock(@riceRemainder(), riceCount) : riceCount = 0 : EndIf
+    expected = encodedBytes + outputHeaderBytes
+    If samples <> encodedSamples Or expected > MaxFileBytes(samples, outputSampleBytes, configuredFlipsPerSample)
+      outputFailed = #True
+    EndIf
+  EndIf
+  If samples <= 0 Or expected < 0 Or expected > saveDisk\budget Or fatalErrorFlag
+    outputFailed = #True
+  EndIf
+  If tail And Not outputFailed
+    If outputBytesUsed + tail > configuredOutputBufferSizeBytes : FlushBuffer() : EndIf
+    CopyMemory(@packedWord, *outputBuffer + outputBytesUsed, tail)
+    outputBytesUsed + tail
+  EndIf
   FlushBuffer()
+  If outputWritten <> expected : outputFailed = #True : EndIf
+  If Not outputFailed And outputSampleBytes <= 0
+    FileSeek(outputFile, 16)
+    If Loc(outputFile) <> 16 Or Not WriteQuad(outputFile, samples) : outputFailed = #True : EndIf
+  EndIf
+  If Not outputFailed And Not FlushFileBuffers_(FileID(outputFile)) : outputFailed = #True : EndIf
   If Not CloseFile(outputFile) : outputFailed = #True : EndIf
   outputFile = 0
   FreeMemory(*outputBuffer)
   *outputBuffer = 0
-  If outputReplaceAllowed : flags | $1 : EndIf ; MOVEFILE_REPLACE_EXISTING
-  If fatalErrorFlag Or outputFailed Or samples = 0 Or FileSize(outputTempPath) <> expected
+  If outputReplaceAllowed : flags | $1 : EndIf
+  If outputFailed Or FileSize(outputTempPath) <> expected
     DeleteFile(outputTempPath)
     ProcedureReturn #False
   EndIf
@@ -8496,14 +9293,13 @@ Procedure.s ValidateSettings()
   If configuredSamplerMode = #MODE_BINOMIAL And configuredBinomialMethod = 2
     configuredLocalBatchSamples = MinIntValue(configuredLocalBatchSamples, 1000000 / configuredBinomialCltK)
   EndIf
-  outputFilePath = Trim(GetGadgetText(#G_OutputPath))
-  If outputFilePath = "" : outputFilePath = GetDefaultOutputFilePath() : EndIf
+  SyncOutputFormat()
+  outputFilePath = SelectedOutputPath()
   configuredOutputBufferSizeBytes = 0
   If isFileOutputEnabled
     If bufferMiB < 1 Or bufferMiB > 2048 : ProcedureReturn "Enter an output buffer from 1 to 2,048 MiB." : EndIf
-    If GetExtensionPart(outputFilePath) = "" : outputFilePath + ".cfdata" : EndIf
-    If LCase(GetExtensionPart(outputFilePath)) <> "cfdata" And LCase(GetExtensionPart(outputFilePath)) <> "data"
-      ProcedureReturn "Use .cfdata for exact output or .data for legacy output."
+    If OutputFormatIndex(outputFilePath) < 0
+      ProcedureReturn "Choose .cfcomp, .cf16, .cfdata or .data."
     EndIf
     SetGadgetText(#G_OutputPath, outputFilePath)
     configuredOutputBufferSizeBytes = bufferMiB * 1048576
@@ -8514,7 +9310,7 @@ Procedure.s ValidateSettings()
   If configuredInstancesPerWorkBlock < 1 Or configuredInstancesPerWorkBlock >= #MAX_COUNT
     ProcedureReturn "Check the samples per block in Basic."
   EndIf
-  Protected unused.q, width.i = OutputWidthBytes(outputFilePath), space.q, folder.s
+  Protected unused.q, width.i = OutputWidthBytes(outputFilePath), space.q, storageIssue.s
   runSpeedKey = SpeedKey(workerThreadCount, configuredFlipsPerSample, isFileOutputEnabled)
   runDuration = 0 : runUntilUTC = 0 : runForecast = 0
   If ClockPlan(runPlan)
@@ -8546,17 +9342,17 @@ Procedure.s ValidateSettings()
   Else
     runPrediction = MeasuredSpeed(workerThreadCount, configuredFlipsPerSample, isFileOutputEnabled, 0, totalSamplesPlanned)
   EndIf
-  ; Bound a saved run by the free space at the start. Leave room for other
-  ; files and keep the existing output until a complete copy is ready.
+  ; Fixed workloads must fit in full. A timed workload also gets a hard
+  ; limit shared by the workers, even when its estimate is unavailable.
   If isFileOutputEnabled
-    folder = GetPathPart(outputFilePath)
-    If folder = "" : folder = GetCurrentDirectory() : EndIf
-    If Not GetDiskFreeSpaceEx_(folder, @space, 0, 0)
-      ProcedureReturn "Select an accessible output folder."
-    EndIf
-    space = (space - 64 * 1048576 - #DATA_HEADER) / width
+    storageIssue = InspectSaveVolume(outputFilePath, @saveDisk)
+    If storageIssue <> "" : ProcedureReturn storageIssue : EndIf
+    outputFilePath = FullOutputPath(outputFilePath)
+    width = PreferredWidth(width, configuredFlipsPerSample, totalSamplesPlanned)
+    space = OutputCapacity(saveDisk\budget, width, configuredFlipsPerSample)
     If space < 1 Or totalSamplesPlanned > space
-      ProcedureReturn "There is too little free disk space. Shorten the run or turn off file output."
+      ProcedureReturn "The planned file exceeds the save limit." + #LF$ + SaveLimitDetails(@saveDisk, width, configuredFlipsPerSample, totalSamplesPlanned) + #LF$ +
+                      "Reduce the run, choose another drive or turn off sample saving."
     EndIf
     runLimit = MinIntValue(runLimit, space)
   EndIf
@@ -8566,11 +9362,13 @@ Procedure.s ValidateSettings()
   EndIf
   If GetGadgetState(#G_LiveGraph)
     required + workerThreadCount * (configuredLocalBatchSamples * SizeOf(Unicode) + #PRIVATE_BINS * SizeOf(Long))
+  Else
+    required + workerThreadCount * FinalBinCount(configuredFlipsPerSample) * SizeOf(Quad)
   EndIf
   If configuredSamplerMode = #MODE_BUFFERED
     required + workerThreadCount * ((configuredFlipsPerSample + 63) / 64) * SizeOf(Quad)
   ElseIf configuredSamplerMode = #MODE_BINOMIAL And
-         ((configuredBinomialMethod = 0 And configuredFlipsPerSample > #SMALL_BINOMIAL) Or
+         (((configuredBinomialMethod = 0 Or configuredBinomialMethod = #METHOD_ASM) And configuredFlipsPerSample > #SMALL_BINOMIAL) Or
           (configuredBinomialMethod = 3 And configuredFlipsPerSample >= 20))
     If btpeLogFactN <> configuredFlipsPerSample : required + (configuredFlipsPerSample + 1) * 8 : EndIf
   EndIf
@@ -8631,10 +9429,25 @@ Procedure StartSimulation()
     MessageRequester("Check settings", issue, #PB_MessageRequester_Warning)
     ProcedureReturn
   EndIf
-  If isFileOutputEnabled And ClockPlan(runPlan) And runForecast = 0
-    If MessageRequester("File size unknown", "A timed run can fill the drive. Test speed first to estimate the file size." + #LF$ +
-                        "Start anyway and stop at the disk limit if needed?", #PB_MessageRequester_YesNo | #PB_MessageRequester_Warning) <> #PB_MessageRequester_Yes
-      ProcedureReturn
+  If isFileOutputEnabled
+    Protected saveWidth.i = OutputWidthBytes(outputFilePath)
+    saveWidth = PreferredWidth(saveWidth, configuredFlipsPerSample, totalSamplesPlanned)
+    Protected plannedBytes.q = MaxFileBytes(totalSamplesPlanned, saveWidth, configuredFlipsPerSample)
+    Protected warning.s
+    If ClockPlan(runPlan) And runForecast = 0
+      warning = "File size unknown. A timed run may use the entire save allowance."
+    ElseIf plannedBytes >= 1073741824 Or plannedBytes > saveDisk\budget / 4
+      warning = "File size for the planned sample count is at most " + CountText(plannedBytes) + " bytes."
+      If saveWidth < 0
+        warning + #LF$ + "Typical size is " + DisplayFileSize(TypicalFileBytes(totalSamplesPlanned, saveWidth, configuredFlipsPerSample)) + "."
+      EndIf
+      If ClockPlan(runPlan) : warning + #LF$ + "A timed run may produce more samples." : EndIf
+    EndIf
+    If warning <> ""
+      warning + #LF$ + SaveLimitDetails(@saveDisk, saveWidth, configuredFlipsPerSample) + #LF$ + "Start saving?"
+      If MessageRequester("Check disk space", warning, #PB_MessageRequester_YesNo | #PB_MessageRequester_Warning | #MB_DEFBUTTON2) <> #PB_MessageRequester_Yes
+        ProcedureReturn
+      EndIf
     EndIf
   EndIf
   If isFileOutputEnabled And FileSize(outputFilePath) >= 0
@@ -8685,7 +9498,7 @@ Procedure StartSimulation()
 
   ; Plot / distribution stats:
   ; - Live graph enabled: start fresh for the current run (clear old plot + loaded-file flag).
-  ; - Live graph disabled (speed mode): keep the existing plot and loaded-file info visible.
+  ; - Live graph disabled: retain the faded frame until the final tally.
   liveGraphEnabled = GetGadgetState(#G_LiveGraph)
   runLiveGraphEnabled = liveGraphEnabled
 
@@ -8725,14 +9538,13 @@ Procedure StartSimulation()
 
   For i = 0 To workerThreadCount - 1
     perThreadRngState(i) = InitThreadRngState(baseRandomSeed, i)
-    rngSpare(i) = 0
-    rngHasSpare(i) = 0
+    BinomialPartner(i) = Mix64(perThreadRngState(i) ! $A0761D6478BD642F)
   Next
 
   ; Pre-init exact binomial engines (one-time tables for this n)
   If configuredSamplerMode = #MODE_BINOMIAL
     Select configuredBinomialMethod
-      Case 0
+      Case 0, #METHOD_ASM
         ready = InitBinomialHalf_BTPE(configuredFlipsPerSample)
       Case 1
         InitBinomialHalf_BTRD(configuredFlipsPerSample)
@@ -8745,17 +9557,16 @@ Procedure StartSimulation()
     MessageRequester("Error", "Unable to allocate the factorial table.", #PB_MessageRequester_Error)
     ProcedureReturn
   EndIf
-  If isFileOutputEnabled And Not OpenRunOutput(outputFilePath, allowReplace)
-    MessageRequester("Error", "Cannot create temporary output. Check the destination and buffer size.", #PB_MessageRequester_Error)
+  If isFileOutputEnabled And Not OpenRunOutput(outputFilePath, allowReplace, totalSamplesPlanned)
+    If outputIssue = "" : outputIssue = "Cannot create temporary output. Check the destination and buffer size." : EndIf
+    MessageRequester("Check output", outputIssue, #PB_MessageRequester_Warning)
     ProcedureReturn
   EndIf
   gAwaitingFirstPlot = runLiveGraphEnabled
-  If runLiveGraphEnabled
-    loadedDataIsActive = 0
-    loadedDataFilePath = ""
-    ResetDeviationStats()
-    plotHalfStep = Bool(configuredFlipsPerSample & 1) * 0.5
-  EndIf
+  loadedDataIsActive = 0
+  loadedDataFilePath = ""
+  ResetDeviationStats()
+  plotHalfStep = Bool(configuredFlipsPerSample & 1) * 0.5
 
   ; Start
   simulationIsRunning = 1
@@ -8798,9 +9609,10 @@ Procedure StartSimulation()
   LogLine("Work: " + blockText + CountText(configuredInstancesPerWorkBlock) + " samples/block | batch " + CountText(configuredLocalBatchSamples))
 
   If isFileOutputEnabled
-    LogLine("Output: " + GetFilePart(outputFilePath) + " | " + Str(outputSampleBytes) + " bytes/sample")
+    LogLine("Output: " + GetFilePart(outputFilePath) + " | " + FormatSummary(outputSampleBytes, configuredFlipsPerSample))
+    LogLine("Storage: " + saveDisk\fs + " | limit " + CountText(saveDisk\budget) + " bytes | reserve " + DisplayFileSize(saveDisk\reserve))
     If outputSampleBytes = 2
-      LogLine("Legacy export: integer midpoint, capped at 65,535. Live statistics use exact deviations.")
+      LogLine(".data | two bytes per sample | unsigned little-endian | no header | range 0 to 65,535")
     EndIf
   Else
     LogLine("Output: off")
@@ -8845,6 +9657,8 @@ Procedure StartSimulation()
     Select configuredBinomialMethod
       Case 0
         LogLine("Mode: BINOMIAL | BTPE exact")
+      Case #METHOD_ASM
+        LogLine("Mode: BINOMIAL | BTPE x64 assembly")
       Case 1
         LogLine("Mode: BINOMIAL | BTRD exact")
       Case 2
@@ -8858,6 +9672,13 @@ Procedure StartSimulation()
       Default
         LogLine("Mode: BINOMIAL | BTPE exact")
     EndSelect
+  EndIf
+
+  Protected runBound.i = SamplerHeadBound(configuredFlipsPerSample, configuredSamplerMode, configuredBinomialMethod, configuredBinomialCltK)
+  If configuredPlotThreshold > runBound
+    LogLine("Sampler range: " + RangeText(runBound, configuredPlotThreshold))
+  ElseIf configuredSamplerMode = #MODE_BINOMIAL And configuredBinomialMethod <> 2
+    LogLine("Sampler range: " + RangeText(runBound, configuredPlotThreshold) + " | 52-bit random inputs")
   EndIf
 
   ; ---------------------------------------------------------------------------
@@ -8928,6 +9749,18 @@ Procedure StartSimulation()
   EndIf
 EndProcedure
 
+; Histogram frequencies are sufficient for the final statistics. The
+; saturated display bin has already contributed exact values above.
+Procedure FinishHistogram()
+  Protected i.i, distance.d
+  For i = 0 To 65534
+    If plotFrequency(i)
+      distance = i + plotHalfStep
+      MergeDeviationStats(plotFrequency(i), distance, 0.0, distance)
+    EndIf
+  Next
+EndProcedure
+
 Procedure FinalizeSimulation()
   Protected fileSize.q
   Protected elapsed.d, finish.s = "Finished", finalProgress.i, duration.s
@@ -8966,9 +9799,10 @@ Procedure FinalizeSimulation()
   EndIf
   If isFileOutputEnabled And outputFile
     If CommitRunOutput(totalSamples)
-      fileSize = outputHeaderBytes + totalSamples * outputSampleBytes
+      fileSize = outputWritten
     ElseIf totalSamples > 0 And fatalErrorFlag = 0
-      FatalError("Could not save complete output. The destination was left unchanged.")
+      If outputIssue = "" : outputIssue = "Could not save complete output." : EndIf
+      FatalError(outputIssue + " The destination was left unchanged.")
     EndIf
   EndIf
   If fatalErrorFlag : HandleFatal() : EndIf
@@ -9031,7 +9865,8 @@ Procedure FinalizeSimulation()
   EndIf
 
   If isFileOutputEnabled And fileSize > 0
-    LogLine("Output: " + GetFilePart(outputFilePath) + " | " + DisplayFileSize(fileSize))
+    LogLine("Output: " + GetFilePart(outputFilePath) + " | " + DisplayFileSize(fileSize) + " | " + CountText(fileSize) + " bytes")
+    If outputSampleBytes = 2 : LogLine(RawDataResult(configuredFlipsPerSample, maxDeviationAbsoluteOverall)) : EndIf
   EndIf
 
   RecordRunSpeed(runSpeedKey, totalSamples, elapsed, Bool(runPlan = #PlanTest),
@@ -9042,6 +9877,9 @@ Procedure FinalizeSimulation()
     ElseIf elapsed >= #MIN_LEARNING_SECONDS * 1000 And runPlan <> #PlanTest
       LogLine("Updated sustained rate: " + CountText(Int(PredictedRate(runSpeedKey, 60.0) + 0.5)) + " samples/s")
     EndIf
+  EndIf
+  If Not runLiveGraphEnabled And Not fatalErrorFlag
+    FinishHistogram()
   EndIf
   simulationIsRunning = 0
   gAwaitingFirstPlot = #False
@@ -9060,9 +9898,8 @@ Procedure FinalizeSimulation()
   ; Final redraw of the distribution plot.
   ; The caption distinguishes a retained plot from the completed run.
   UpdateDistributionPlot()
-  ; Read the final threshold tally only after the last refresh. With the
-  ; graph off, the retained chart may belong to a different run or file.
-  If runLiveGraphEnabled And totalSamples > 0 And deviationStatsCount = totalSamples And Not fatalErrorFlag
+  ; Both display modes now publish complete results on the final draw.
+  If totalSamples > 0 And deviationStatsCount = totalSamples And Not fatalErrorFlag
     Protected spread.d
     If deviationStatsM2 > 0.0 : spread = Sqr(deviationStatsM2 / totalSamples) : EndIf
     LogLine("Absolute deviation: mean " + FormatNumber(deviationStatsMean, 0, ".", ",") +
@@ -9263,11 +10100,17 @@ Procedure BuildGUI()
   AddGadgetItem(#G_ForceKernel, -1, "Auto-detect")
   SetGadgetState(#G_ForceKernel, #FORCE_KERNEL)
   TextGadget(#G_CltLimit, 0, 0, 1, 1, "", #PB_Text_Center | #SS_CENTERIMAGE)
-  GadgetToolTip(#G_CltLimit, "A higher K raises the limit. Use an exact method to study rare results.")
+  GadgetToolTip(#G_CltLimit, "Upper bound in displayed heads for the chosen method and sample size. A value within the bound may still be very rare. CLT is approximate.")
 
   TextGadget(#G_LblOutputHeader, 0, 0, 1, 1, "File output")
   CheckBoxGadget(#G_SaveToFile, 0, 0, 1, 1, "Save sample data")
   StyleCheckBox(#G_SaveToFile)
+  ComboBoxGadget(#G_OutputFormat, 0, 0, 1, 1)
+  AddGadgetItem(#G_OutputFormat, -1, OutputExtension(#OutputCompact))
+  AddGadgetItem(#G_OutputFormat, -1, OutputExtension(#OutputWords))
+  AddGadgetItem(#G_OutputFormat, -1, OutputExtension(#OutputExact))
+  AddGadgetItem(#G_OutputFormat, -1, OutputExtension(#OutputLegacy))
+  SetGadgetState(#G_OutputFormat, #OutputCompact)
 
   StringGadget(#G_OutputPath, 0, 0, 1, 1, GetDefaultOutputFilePath())
   ButtonGadget(#G_BrowsePath, 0, 0, 1, 1, "...")
@@ -9363,13 +10206,14 @@ Procedure BuildGUI()
   GadgetToolTip(#G_SamplerMode, "Binomial samples the heads count. Bit-Exact generates and counts individual bits.")
   GadgetToolTip(#G_BinomK, "Uniform draws per sample. More draws take longer. Use an exact method for rare results.")
   GadgetToolTip(#G_ForceKernel, "BIT-EXACT kernel policy (ignored when BINOMIAL).")
-  GadgetToolTip(#G_SaveToFile, "Save exact .cfdata or legacy .data (integer midpoint, capped at 65,535).")
+  GadgetToolTip(#G_SaveToFile, "Write sample distances to a file. Check the size and save limit below.")
+  GadgetToolTip(#G_OutputFormat, "Choose a format. Click the panel below for details.")
   GadgetToolTip(#G_OutputPath, "Output file path (used when Save sample data is enabled).")
   GadgetToolTip(#G_BrowsePath, "Choose output file location.")
   GadgetToolTip(#G_ThreadPolicy, "Automatic uses logical CPUs for xoshiro256++, 10 times that count for RandomData and its square for binomial (up to 4,096). Manual choices stay selected.")
   GadgetToolTip(#G_CustomThreads, "Custom thread count. Press Enter or leave the field to rebuild the worker pool.")
   GadgetToolTip(#G_Derived, "Counts include complete samples only. Timed estimates use the speed measured on this PC.")
-  GadgetToolTip(#G_OutputInfo, "Select Save sample data to see the planned file size. Exact files include a 16-byte header.")
+  GadgetToolTip(#G_OutputInfo, "Enable sample saving to check the estimated size and the destination limit.")
   GadgetToolTip(#G_Start, "Start the simulation.")
   GadgetToolTip(#G_Stop, "Request a graceful stop.")
   GadgetToolTip(#G_Reset, "Reset to defaults. If running, it will stop first, then reset.")
@@ -9381,8 +10225,8 @@ Procedure BuildGUI()
   GadgetToolTip(#G_ClearLog, "Clear the log window.")
   GadgetToolTip(#G_CopyLog, "Copy log to the clipboard.")
   GadgetToolTip(#G_Log, "Run log and progress messages.")
-  GadgetToolTip(#G_LiveGraph, "Collect the distribution for this run. All modes start with the graph on. Reset restores this default.")
-  GadgetToolTip(#G_LoadData, "Load exact .cfdata or raw .data without changing the output path.")
+  GadgetToolTip(#G_LiveGraph, "Show live results. When off, the graph stays faded and updates once at the end.")
+  GadgetToolTip(#G_LoadData, "Load .cfcomp, .cf16, .cfpack, .cfdata or raw .data without changing the output path.")
   GadgetToolTip(#G_PlotThreshold, "Distance from halfway, in either direction. See Help > User manual for the study's two counts.")
   GadgetToolTip(#G_PlotInfo, "Average covers the run so far. Live smooths recent updates. Binomial rates count equivalent flips.")
 
@@ -9552,7 +10396,7 @@ Repeat
       If pendingThreshold >= 0 And pendingThreshold <= 65535
         If pendingThreshold <> configuredPlotThreshold
           configuredPlotThreshold = pendingThreshold
-          UpdateCltLimit()
+          UpdateSamplerLimit()
           UpdateDistributionPlot()
         EndIf
       EndIf
@@ -9703,13 +10547,17 @@ Repeat
           If EventType() = #PB_EventType_RightClick
             DisplayPopupMenu(1, WindowID(#WinMain))
           EndIf
+        Case #G_OutputFormat
+          If EventType() = #PB_EventType_Change And Not simulationIsRunning
+            ApplyOutputFormat()
+            UpdateDerivedInfo()
+          EndIf
+
         Case #G_BrowsePath
-          Define fn.s = SaveFileRequester("Select output file", GetGadgetText(#G_OutputPath), "Exact (*.cfdata)|*.cfdata|Legacy (*.data)|*.data", 0)
+          Define pick.s = SelectedOutputPath()
+          Define fn.s = SaveFileRequester("Select output file", pick, "Automatic lossless (*.cfcomp)|*.cfcomp|16-bit lossless (*.cf16)|*.cf16|32-bit exact (*.cfdata)|*.cfdata|Raw 16-bit (*.data)|*.data", GetGadgetState(#G_OutputFormat))
           If fn <> ""
-            If GetExtensionPart(fn) = ""
-              If SelectedFilePattern() = 1 : fn + ".data" : Else : fn + ".cfdata" : EndIf
-            EndIf
-            SetGadgetText(#G_OutputPath, fn)
+            SetGadgetText(#G_OutputPath, OutputDialogPath(fn, pick, SelectedFilePattern()))
             UpdateDerivedInfo()
           EndIf
 
@@ -9754,6 +10602,20 @@ Repeat
             CommitNumericInput(EventGadget())
           EndIf
 
+        Case #G_OutputInfo
+          If EventType() = #PB_EventType_LeftClick And Not simulationIsRunning
+            Define chosenPath.s = SelectedOutputPath(), detailDisk.SaveVolume, detailText.s
+            Define detailFlips.q = ParseIntQFromGadget(#G_Flips, 1)
+            Define detailWidth.i = PreferredWidth(OutputWidthBytes(chosenPath), detailFlips, uiSaveSamples)
+            detailText = FormatDetails(detailWidth, detailFlips)
+            If GetGadgetState(#G_SaveToFile)
+              Define diskError.s = InspectSaveVolume(chosenPath, @detailDisk)
+              If diskError = "" : diskError = SaveLimitDetails(@detailDisk, detailWidth, detailFlips, uiSaveSamples) : EndIf
+              detailText + #LF$ + #LF$ + diskError
+            EndIf
+            MessageRequester("File format and limits", detailText, #PB_MessageRequester_Info)
+            UpdateDerivedInfo()
+          EndIf
         Case #G_OutputPath
           If EventType() = #PB_EventType_Change : UpdateDerivedInfo() : EndIf
 
@@ -9764,13 +10626,13 @@ Repeat
         Case #G_LiveGraph
           ; Toggle live plot updates:
           ; - ON  : collect stats and redraw every #PLOT_UPDATE_INTERVAL_MS
-          ; - OFF : keep the current plot visible but frozen for maximum speed
+          ; - OFF : fade during work and publish the final sample statistics once
           ApplyPlotUIRules()
           UpdateDerivedInfo()
 
         Case #G_LoadData
           If simulationIsRunning = 0
-            Define fnLoad.s = OpenFileRequester("Load data file", GetGadgetText(#G_OutputPath), "Coinflip data|*.cfdata;*.data", 0)
+            Define fnLoad.s = OpenFileRequester("Load data file", GetGadgetText(#G_OutputPath), "Coinflip data|*.cfcomp;*.cf16;*.cfpack;*.cfdata;*.data", 0)
             If fnLoad <> "" : LoadDeviationDataFile(fnLoad) : EndIf
           EndIf
 

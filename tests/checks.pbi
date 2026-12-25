@@ -17,25 +17,121 @@ Check(DeviationText(0.5) = "0")
 Check(DeviationText(1717.5) = "1,717")
 Check(DeviationText(1718.0) = "1,718")
 Check(WholePercent(0.49) = "<1%")
-; Keep at most four digits after rounding. The full total remains separate.
+; Keep at most three digits after rounding. The full total remains separate.
 Check(FormatSD(Sqr(350757 * 0.25)) = "296.12")
 Check(FormatSD(6) = "6.00")
 Check(FormatNamedNumber(0) = "0")
 Check(FormatNamedNumber(999) = "999")
 Check(FormatNamedNumber(1000) = "1 thousand")
+Check(FormatNamedNumber(1004) = "1 thousand")
+Check(FormatNamedNumber(1005) = "1.01 thousand")
+Check(FormatNamedNumber(1200) = "1.2 thousand")
+Check(FormatNamedNumber(9994) = "9.99 thousand")
+Check(FormatNamedNumber(9995) = "10 thousand")
+Check(FormatNamedNumber(10000) = "10 thousand")
+Check(FormatNamedNumber(10050) = "10.1 thousand")
+Check(FormatNamedNumber(99949) = "99.9 thousand")
+Check(FormatNamedNumber(99950) = "100 thousand")
+Check(FormatNamedNumber(100000) = "100 thousand")
+Check(FormatNamedNumber(999.5) = "1 thousand")
+Check(FormatNamedNumber(3029267811) = "3.03 billion")
+Check(FormatNamedNumber(40407206400000) = "40.4 trillion")
+Check(FormatNamedNumber(4040720640000000) = "4.04 quadrillion")
+Check(FormatNamedNumber(-3200000) = "-3.2 million")
+Check(FormatNamedNumber(-0.001) = "0")
+Check(FormatNamedNumber(5.07) = "5.07")
+Check(FormatNamedNumber(0.145) = "0.15")
+Check(FormatNamedNumber(9.995) = "10")
+Check(FormatNamedNumber(99.95) = "100")
+Check(FormatNamedNumber(2365000000000000000) = "2.37 quintillion")
+Check(FormatNamedNumber(10.5) = "10.5")
+Check(ChanceText(1.0 / 3566000000000000000.0) = "about 1 in 3.57 quintillion")
+Check(ChanceText(1.0 / 30960000.0) = "about 1 in 31 million")
+Check(ChanceText(1.0e-30) = "about 1 in 100 x 10^28")
 Check(FormatNamedNumber(999499) = "999 thousand")
 Check(FormatNamedNumber(999500) = "1 million")
 Check(FormatNamedNumber(999499999999) = "999 billion")
 Check(FormatNamedNumber(999500000000) = "1 trillion")
-Check(FormatNamedCoinFlips(1683633600000) = "2 trillion coin flips")
-Check(FormatNamedCoinFlips(16836336000000) = "17 trillion coin flips")
+Check(FormatNamedCoinFlips(1683633600000) = "1.68 trillion coin flips")
+Check(FormatNamedCoinFlips(16836336000000) = "16.8 trillion coin flips")
 Check(FormatNamedCoinFlips(168363360000000) = "168 trillion coin flips")
-Check(FormatNamedCoinFlipRate(2714847092) = "3 billion coin flips per millisecond")
-Check(FormatCompactCfMs(2714847092) = "3B")
-Check(FormatCompactCfMs(71202853527) = "71B")
-Check(FormatCompactCfMs(-1) = "n/a")
-Check(FormatNamedNumber(#MAX_COUNT) = "9 quintillion")
+Check(FormatNamedCoinFlipRate(2714847092) = "2.71 billion coin flips per millisecond")
+Check(FormatCfMs(2714847092) = "2,714,847,092 cf/ms")
+Check(FormatCfMs(71202853527) = "71,202,853,527 cf/ms")
+Check(FormatCfMs(-1) = "n/a")
+Check(FormatNamedNumber(#MAX_COUNT) = "9.22 quintillion")
 PrintN("Three-digit summaries, unit changes and rates passed")
+
+; Try unaligned bin arrays, unsigned counts and every possible scalar tail.
+Dim batchCheck.l(11)
+Dim binsCheck.q(11)
+Define limitCheck.i, idxCheck.i, wantBin.q
+For limitCheck = 0 To 10
+  For idxCheck = 0 To 11
+    batchCheck(idxCheck) = $FFFFFFFF - idxCheck
+    binsCheck(idxCheck) = $100000000 + idxCheck
+  Next
+  MergePrivateBins(@binsCheck(1), @batchCheck(1), limitCheck)
+  For idxCheck = 0 To 11
+    wantBin = $100000000 + idxCheck
+    If idxCheck > 0 And idxCheck <= limitCheck : wantBin + ($FFFFFFFF - idxCheck) : EndIf
+    Check(binsCheck(idxCheck) = wantBin)
+  Next
+Next
+PrintN("Histogram widening, boundaries and scalar tails passed")
+
+; Reference the pre-assembly stream and sum. Check the next state too.
+Define manualX.q = InitThreadRngState(123456789, 0), manualDraw.q, sumCheck.d
+Define testK.i, choiceK.i, expectK.i, actualK.i, sigmaCheck.d = Sqr(350757 * 0.25)
+perThreadRngState(0) = manualX
+For choiceK = 0 To 5
+  Select choiceK
+    Case 0 : testK = 1
+    Case 1 : testK = 24
+    Case 2 : testK = 32
+    Case 3 : testK = 33
+    Case 4 : testK = 28000
+    Case 5 : testK = 1000000
+  EndSelect
+  sumCheck = 0.0
+  For idxCheck = 1 To testK
+    manualX ! ((manualX >> 12) & #LSR_MASK_12)
+    manualX ! (manualX << 25)
+    manualX ! ((manualX >> 27) & #LSR_MASK_27)
+    manualDraw = manualX * 2685821657736338717
+    manualDraw = (manualDraw >> 11) & $001FFFFFFFFFFFFF
+    sumCheck + manualDraw * 1.1102230246251565e-16
+  Next
+  expectK = Int(350757 * 0.5 + (sumCheck - testK * 0.5) * Sqr(12.0 / testK) * sigmaCheck + 0.5)
+  actualK = BinomialHeads_CLT_K(350757, 0, sigmaCheck, testK, testK * 0.5, Sqr(12.0 / testK))
+  Check(actualK = expectK And perThreadRngState(0) = manualX)
+Next
+PrintN("CLT reference counts and RNG state passed")
+
+; Compare all three outer regions with and without the BTPE cache.
+Define testN.i, savedEnd.i, propU.d, propV.d, cachedIx.i, referenceIx.i
+For choiceK = 0 To 3
+  Select choiceK
+    Case 0 : testN = 256
+    Case 1 : testN = 350757
+    Case 2 : testN = 350758
+    Case 3 : testN = 1000
+  EndSelect
+  Check(InitBinomialHalf_BTPE(testN))
+  savedEnd = btpeSqueezeEnd
+  For idxCheck = 1 To 50000
+    propU = btpeParameterP1 + (btpeParameterP4 - btpeParameterP1) * (idxCheck - 0.5) / 50000.0
+    manualDraw = (idxCheck * 17971) % 50000
+    propV = (manualDraw + 0.5) / 50000.0
+    cachedIx = BtpeOuter(testN, propU, propV)
+    btpeSqueezeEnd = 0
+    referenceIx = BtpeOuter(testN, propU, propV)
+    btpeSqueezeEnd = savedEnd
+    Check(cachedIx = referenceIx)
+  Next
+Next
+PrintN("200,000 cached and uncached BTPE outer proposals passed")
+
 Check(Abs(SigmaFromWholeHeads("max 1,717 heads | <1% | 6s", 350757) * Sqr(350757 * 0.25) - 1717.5) < 0.000001)
 Check(Abs(SigmaFromWholeHeads("max 1,717 heads | <1% | 6s", 350758) * Sqr(350758 * 0.25) - 1717) < 0.000001)
 Check(BlockSamples(576, #MAX_COUNT, 20) < 0)
@@ -43,11 +139,10 @@ Check(BlockSamples(1, 1, 0) < 0)
 Check(BlockSamples(1, 1000000000000, 100000000) < 0)
 ; Validate the actual byte distances and capacity at the last worker.
 Check(@perThreadRngState(1) - @perThreadRngState(0) = 128)
-Check(@rngSpare(1) - @rngSpare(0) = 128)
-Check(@rngHasSpare(1) - @rngHasSpare(0) = 128)
+Check(@BinomialPartner(1) - @BinomialPartner(0) = 128)
+Check(@BinomialPartner(0) - @perThreadRngState(0) = 8)
 Check(ArraySize(rngStateSlots()) >= (#POOL_MAX_THREADS - 1) * #RNG_QUAD_STRIDE)
-Check(ArraySize(rngSpareSlots()) >= (#POOL_MAX_THREADS - 1) * #RNG_QUAD_STRIDE)
-Check(ArraySize(rngFlagSlots()) >= (#POOL_MAX_THREADS - 1) * #RNG_SPACING_BYTES)
+Check(ArraySize(rngStateSlots()) >= (#POOL_MAX_THREADS - 1) * #RNG_QUAD_STRIDE + 1)
 Check(ResolveThreadCount(1, 9) = GetCpuCountCached())
 Check(ResolveThreadCount(2, 9) = 9)
 Check(ResolveThreadCount(3, -1) = 1024)
@@ -66,7 +161,7 @@ For engine = 0 To 2
     avg = 0 : mTest = 0
     For jTest = 1 To 100000
       Select engine
-        Case 0 : hTest = BinomialHeads_BTPE_Exact(nTest, 0, Sqr(nTest * 0.25))
+        Case 0 : hTest = BinomialHeads_BTPE_Exact(nTest, 0)
         Case 1 : hTest = BinomialHeads_BTRD_Exact(nTest, 0)
         Case 2 : hTest = BinomialHeads_CPython_Exact(nTest, 0)
       EndSelect
@@ -96,10 +191,10 @@ runLiveGraphEnabled = 1
 isFileOutputEnabled = 1
 IsAVXSupported()
 If detectedSupportsAVX
-  Check(Kernel_AVX_PSHUFB_Popcnt(0,-1,0) = 0)
+  Check(Kernel_AVX_PSHUFB_Popcnt(0,-1) = 0)
 EndIf
 If detectedSupportsAVX2
-  Check(Kernel_AVX2_PSHUFB_Popcnt(0,-1,0) = 0)
+  Check(Kernel_AVX2_PSHUFB_Popcnt(0,-1) = 0)
 EndIf
 listTest = "@lengths@"
 For engine = 0 To 4
@@ -262,18 +357,36 @@ Define initialOutputPath.s = GetGadgetText(#G_OutputPath)
 Define samplePlan.q = workerThreadCount * #INSTANCES_TO_SIMULATE * #SIMULATION_RUNS
 SetGadgetText(#G_OutputPath, "preview.cfdata")
 UpdateDerivedInfo()
-Check(FindString(uiOutputCanvas\text, "Exact (.cfdata)") > 0)
+Check(FindString(uiOutputCanvas\text, "32-bit, exact") > 0)
 Check(FindString(uiOutputCanvas\text, DisplayFileSize(samplePlan * 4 + 16)) > 0)
 SetGadgetText(#G_OutputPath, "preview.data")
 UpdateDerivedInfo()
-Check(FindString(uiOutputCanvas\text, "Legacy (.data)") > 0)
+Check(FindString(uiOutputCanvas\text, "16-bit, whole heads") > 0)
+Check(FormatSummary(2,131070) = "16-bit, exact")
+Check(FormatSummary(2,131072) = "16-bit, direct")
+Check(FindString(RawDataDetails(350757), "175,378") > 0)
+Check(FindString(RawDataDetails(131070), "every possible") > 0)
+Check(FindString(RawDataDetails(100873860), "trillion") > 0)
+Check(FindString(RawDataDetails(100873862), "trillion") = 0)
+Check(FindString(RawDataResult(350757,1.5), "half steps") > 0)
+Check(FindString(RawDataResult(350758,65535), "exactly") > 0)
+Check(FindString(RawDataResult(350758,65536), "above") > 0)
 Check(FindString(uiOutputCanvas\text, DisplayFileSize(samplePlan * 2)) > 0)
+SetGadgetText(#G_OutputPath, "preview.cf16")
+UpdateDerivedInfo()
+Check(FindString(uiOutputCanvas\text, "16-bit, lossless") > 0)
+Check(FindString(uiOutputCanvas\text, DisplayFileSize(samplePlan * 2 + 24)) > 0)
+SetGadgetText(#G_OutputPath, "preview.cfcomp")
+UpdateDerivedInfo()
+Check(FindString(uiOutputCanvas\text, "Adaptive, lossless") > 0)
+Check(FindString(uiOutputCanvas\text, "~ ") > 0)
 SetGadgetText(#G_OutputPath, initialOutputPath)
 SetGadgetState(#G_SaveToFile, 0)
 ApplySaveUIRules()
 UpdateDerivedInfo()
-Check(FindString(uiOutputCanvas\text, "File size" + #TAB$ + "Off") > 0)
-PrintN("File output summary passed for exact, legacy and disabled output")
+Check(FindString(uiOutputCanvas\text, "If saved" + #TAB$) > 0)
+Check(Not IsWindowEnabled_(GadgetID(#G_BufferMiB)) And Not GetGadgetState(#G_SaveToFile))
+PrintN("File output summary passed for all four formats and disabled output")
 Check(GetGadgetState(#G_ThreadPolicy) = #THREAD_POLICY_AUTO)
 Check(CountGadgetItems(#G_ThreadPolicy) = 5)
 Procedure SelectEngineForTest(engine.i)
@@ -287,7 +400,7 @@ EndProcedure
 
 Check(CountGadgetItems(#G_SamplerMode) = 2)
 Check(GetGadgetItemText(#G_SamplerMode, 0) = "Bit-Exact" And GetGadgetItemText(#G_SamplerMode, 1) = "Binomial")
-Check(CountGadgetItems(#G_BinomMethod) = 4)
+Check(CountGadgetItems(#G_BinomMethod) = 5)
 SetGadgetState(#G_BinomMethod, 2)
 HandleConfigurationComboChange(#G_BinomMethod, #PB_EventType_Change)
 Check(IsWindowEnabled_(GadgetID(#G_BinomK)) And Not IsWindowEnabled_(GadgetID(#G_ForceKernel)))
@@ -301,7 +414,7 @@ SetGadgetState(#G_SamplerMode, #MODE_BIT)
 HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)
 Check(SelectedSampler() = #MODE_BUFFERED)
 ResetToDefaults()
-Check(GetGadgetState(#G_BinomMethod) = 0 And SelectedSampler() = #MODE_BINOMIAL)
+Check(GetGadgetState(#G_BinomMethod) = #METHOD_ASM And SelectedSampler() = #MODE_BINOMIAL)
 PrintN("Two sampler families, method memory, K and kernel controls passed")
 Define squaredTest.q = ClampQ(GetCpuCountCached() * GetCpuCountCached(), 1, #POOL_MAX_THREADS)
 Check(ValidateSettings() = "" And workerThreadCount = squaredTest)
@@ -394,7 +507,7 @@ Check(CountString(currentText, " samples/s") = 2)
 Check(CountString(currentText, "Fair coin | ") = 2)
 Check(CountString(currentText, "Maximum percentile") = 2)
 Check(CountString(currentText, "Threshold 300 or more") = 2)
-Check(CountString(currentText, "Average wait for a threshold hit") = 2)
+Check(CountString(currentText, "Fair-coin average wait at this sample rate") = 2)
 Check(FindString(currentText, "SD 178.51") > 0)
 Check(CountString(currentText, "90% range") = 2)
 Check(CountString(currentText, "cf/ms equivalent") = 2)

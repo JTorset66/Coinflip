@@ -57,7 +57,7 @@ RecordRunSpeed(btpe,200,60000,0,1,1)
 RecordRunSpeed(btpe,100,800,1,0,0)
 RecordRunSpeed(btpe,400,9000,0,0,0)
 VerifyRate(PredictedRate(btpe,60),954787,"failed or cut short")
-If FileSize(path) >= 0 : End 3 : EndIf
+If FileSize(path) <= 0 Or MapSize(sustained()) Or MapSize(recentRates()) <> 2 : End 3 : EndIf
 ; Simulate a minute passing without changing the computer clock.
 lastTest(btpe)\finished - 60
 RecordRunSpeed(btpe,54000000,60000,0,1,0)
@@ -75,12 +75,15 @@ RecordRunSpeed(saving,12000000,60000,0,1,0)
 RecordRunSpeed(bit,3000000,30000,0,1,0)
 ClearMap(sessionSpeed()) : ClearMap(sessionSeconds())
 LoadSpeedHistory(path, machine)
+If MapSize(recentRates())<>2 Or MapSize(sessionSpeed()) : End 4 : EndIf
+VerifyRate(recentRates("T"+btpe)\speed,500000,"restored comparison test")
 VerifyRate(PredictedRate(btpe,3600),108000000.0/150.0,"restored same machine")
 VerifyRate(PredictedRate(bit,3600),100000,"restored other sampler")
 VerifyRate(PredictedRate(saving,3600),200000,"restored file output")
 RecordRunSpeed(btpe,2000000,2000,1,1,0)
 VerifyRate(PredictedRate(btpe,60),850000,"restored paired correction")
 LoadSpeedHistory(path, "Other CPU")
+If MapSize(recentRates()) : End 5 : EndIf
 VerifyRate(PredictedRate(btpe,3600),0,"different computer")
 LoadSpeedHistory(path, machine)
 RecordRunSpeed(bit,60000000,600000,0,1,0)

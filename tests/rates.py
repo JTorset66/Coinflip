@@ -76,11 +76,10 @@ def audit(trace, log, graph):
         assert abs((int(peak.replace(",", "")) + 0.5) / (350757**0.5 / 2) - float(sigma)) <= 0.00501
         check_rate(a, avg)
         check_rate(b, recent)
-    assert log.count("Absolute deviation: mean ") == graph
+    assert log.count("Absolute deviation: mean ") == 1
     assert re.search(r"\d+\.\d{2}σ", log) and "1 sigma = 296.12 heads" in log
     assert "Maximum percentile" in log and "Threshold 300 or more" in log
-    if graph:
-        assert re.search(r"SD \d+\.\d{2} \| at or above 300 heads: [\d,]+ samples", log)
+    assert re.search(r"SD \d+\.\d{2} \| at or above 300 heads: [\d,]+ samples", log)
     print(f"{live_headers} live headers and {len(logged)} progress entries matched, final {last_rate} cf/ms")
 
 
