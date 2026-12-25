@@ -1,4 +1,4 @@
-COINFLIP   |   USER MANUAL   |   V1.20
+COINFLIP   |   USER MANUAL   |   V1.21
 =======================================
 
 Why I made Coinflip
@@ -58,13 +58,19 @@ Coinflip looks at how far each count is from halfway. Too many heads or too few 
 2. The window and the menus
 ---------------------------
 
-Coinflip opens maximized. The title, the Run, View and Help strip, the text and the boxes follow the display and your View setting. Move the window to another monitor and Coinflip uses the scaling for that screen.
+Coinflip opens maximized. The title, the Run, View, Theme and Help menus, the text and the boxes follow the display and your View setting. Move the window to another monitor and Coinflip uses the scaling for that screen.
 
 Fit to window starts on. It adjusts the size to the space you have. On a wide screen the controls grow with the available height and the extra width gives you more room for the log and graph. Small windows may still need scrollbars to keep the text readable.
 
 Try View > 125% for larger writing. If two settings look the same, the window may already be full. Turn off Fit to window to keep the size you picked and use the scrollbars instead. This only changes Coinflip. It leaves your Windows settings alone.
 
-You can also press Alt+R for Run, Alt+V for View or Alt+H for Help. F10 opens Run. Double-click the title to switch between the maximized window and its previous size.
+On Windows 11, hold the pointer over Maximize or Restore, next to the Close button. When the layouts appear, click the part of the screen you want Coinflip to use. You can also press Windows key + Z. If the controls take up too much room, tick View > Fit to window.
+
+Click Maximize or Restore to switch between the full window and the previous size. Double-clicking the title does the same thing.
+
+Open Theme and pick a colour. Teal is the original. You can also choose Sky blue, Sage, Lavender, Rose or Peach. The tick shows which one you are using. Try them while a run is going. Changing the colour leaves the run and the results alone.
+
+Press Alt+R for Run, Alt+V for View, Alt+T for Theme or Alt+H for Help. F10 opens Run.
 
 3. Try it
 ---------
@@ -134,7 +140,7 @@ Coinflip writes a temporary file and checks its size before replacing the destin
 
 The first graph is an example. Check the label above the graph to see which data you are looking at. Live graph starts on for every method. If you turn it off, the last graph stays on the screen. The log still gives the result of the new run. Coinflip remembers your choice separately for Bit-Exact and Binomial until you reset or exit.
 
-The teal curve is a guide drawn from the average and spread of your distances. The shaded part covers one standard deviation on each side of the average. The blue mark is your maximum. The orange mark is your threshold. The graph is a picture of the sample data. The program calculates the chances at the end separately.
+The curve is a guide drawn from the average and spread of your distances. The shaded part covers one standard deviation on each side of the average. The blue mark is your maximum. The orange mark is your threshold. The graph is a picture of the sample data. The program calculates the chances at the end separately.
 
 Try changing Threshold after a run. Enter 42, press Enter and look at At or above. Then try 2,700. You are counting how many samples got at least that far from halfway. You can enter 0 to 65,535. The last group also counts any larger distances. The maximum still uses the full value.
 
@@ -224,7 +230,7 @@ If you write your own reader, .cfdata starts with CFDATA1, a zero byte and an ei
 18. What gets remembered?
 --------------------------
 
-Coinflip saves your View percentage, Fit to window and the two Append settings in your Windows user profile. Save any log or analysis you want to keep before closing.
+Coinflip saves your theme, View percentage, Fit to window and the two Append settings in your Windows user profile. Save any log or analysis you want to keep before closing.
 
 19. A few common questions
 ---------------------------

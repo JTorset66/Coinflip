@@ -1,4 +1,4 @@
-COINFLIP   |   V1.20
+COINFLIP   |   V1.21
 
 HOW COINFLIP STARTED
 
@@ -32,7 +32,9 @@ The biggest distance is measured in heads. With an odd number of flips the displ
 
 The chances at the bottom of the log assume a fair coin. Look at both the chance for one sample and the chance of seeing it at least once in the whole run. If you stop early, the program uses the samples you finished. The average waiting time assumes the same speed. It is no promise of when you will see a hit.
 
-VIEW AND FILES
+WINDOW, COLOURS AND FILES
+
+On Windows 11, hold the pointer over Maximize or Restore and pick the part of the screen you want to use. Open Theme or press Alt+T to choose a colour. Coinflip remembers your choice.
 
 Use View to change the writing and the size of the controls. Fit to window follows your monitor and the room available. Turn it off if you prefer a fixed zoom. Save keeps a text log. Save sample data writes a separate file for the graph. Choose .cfdata to keep the half steps.
 

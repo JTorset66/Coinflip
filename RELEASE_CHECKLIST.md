@@ -5,6 +5,7 @@ Checklist for public Coinflip releases.
 ## Before tagging
 
 - Run `python -B tests/interpretation.py`. Check the 64-bit totals, stopped-run example, CDF and rare-event checks and the simulated screen sizes.
+- Run `python -B tests/window.py` to check all six palettes, saved settings and the maximize button at different scales. On Windows 11, hover over Maximize and Restore, check Snap Layouts, snap the window and check that each button click changes the window state once.
 - Check the window controls, monitor changes and View > Fit to window. Confirm Help opens the 13-page offline paper and verify its hash against THIRD_PARTY_NOTICES.md.
 
 - Check Binomial starts with the graph on and logical CPUs squared. Check both Bit-Exact modes start with the graph on. Expect one worker per logical CPU for xoshiro256++ and ten per logical CPU for buffered RandomData. Verify overrides survive mode changes and Reset restores the defaults. Switch back to Binomial, switch to 1,024 workers, confirm the custom input is locked, then select Custom and confirm the field is editable. Compare graph-on and graph-off sample counts. Confirm full totals, three-digit summaries and two decimal places for standard deviations.
@@ -15,11 +16,11 @@ Checklist for public Coinflip releases.
 - Check the replace prompt with a disposable file. Cancel it, then load and save both `.cfdata` and legacy `.data` and confirm stopped runs are excluded from rankings.
 
 - Inspect all six panels at each View scale. Check that the file format and size follow the path and save setting, and that the summary and graph stay visible while resizing.
-- Confirm the intended version number in `Coinflip_V1.20.pb`.
+- Confirm the intended version number in `Coinflip_V1.21.pb`.
 - Confirm the intended version number and artifact names in `coinflip.iss`.
 - Confirm the full stamped release version from build metadata.
-- Use the full `v1.20.YYMM.minute-of-month` style version for public release tags and generated artifact filenames.
-- Avoid short `v1.20` artifact names.
+- Use the full `v1.21.YYMM.minute-of-month` style version for public release tags and generated artifact filenames.
+- Avoid short `v1.21` artifact names.
 - Review `README.md` for any release notes, usage notes, or dependency changes.
 - Review the release notes file for the intended GitHub release tag.
 - Review `INSTALLER_README.md` for user-facing app functionality and usage changes.
@@ -51,7 +52,7 @@ Checklist for public Coinflip releases.
 
 - Verify the executable and installer exist in `build\`.
 - Confirm executable and installer filenames include the full stamped version.
-- Example: `Coinflip_V1.20.2605.01042.exe` and `Coinflip_V1.20.2605.01042_Setup.exe`.
+- Example: `Coinflip_V1.21.2605.01042.exe` and `Coinflip_V1.21.2605.01042_Setup.exe`.
 - If signing is available, sign and verify the executable and installer before release.
 - Test-launch the built executable on Windows.
 - Test-install the built installer on Windows.
@@ -71,7 +72,7 @@ git diff --stat
 ```
 
 - Commit the release-ready state.
-- Create an annotated tag using the full stamped release version, for example `v1.20.2605.01042`.
+- Create an annotated tag using the full stamped release version, for example `v1.21.2605.01042`.
 
 ## GitHub release
 

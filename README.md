@@ -46,6 +46,8 @@ The default workload is **350,757 flips per sample**, and the value can be chang
 - Analyse window for visible-log summaries, model comparison, speed/fit checks, and graph selected/not-selected comparisons
 - Analysis save/copy tools with a separate persistent append setting
 - Help menu entries that open the installed user manual, README, license, and third-party notices as readable `.txt` files
+- Hover over Maximize or Restore for Windows 11 Snap Layouts. Click the button to switch between the two window sizes.
+- Open **Theme** (Alt+T) to choose Teal, Sky blue, Sage, Lavender, Rose or Peach. Coinflip remembers the colour you choose.
 - The title, menu strip, controls and graph follow the active monitor's DPI and your View setting.
 - Fit to window uses the available height and width. Turn it off to keep your chosen zoom when resizing.
 - The final log compares one sample with the whole run and shows the expected maximum, middle 90%, threshold chance and average wait. Stopped runs use the completed sample count.
@@ -103,6 +105,7 @@ See the [V1.19 worker results and earlier graph and CPU checks](CPU_PATHS.md), t
 Run from the project folder on Windows with Python 3.10 or later and the PureBasic x64 compiler on PATH. The tests use temporary builds. The accuracy benchmark uses the standard workload and automatic workers. It explicitly enables graph collection for all methods so it can check their histograms. Choose a fresh CSV filename for each invocation.
 
 ```powershell
+python -B tests/window.py
 python -B tests/regression.py
 python -B tests/streams.py
 python -B tests/rates.py
@@ -120,7 +123,7 @@ The worker test compares V1.13 and V1.14 with the graph on and off at 1,024, 2,0
 
 ## CPU Paths
 
-**Live graph** starts on for all modes. Each family remembers your choice until Reset or exit. With the graph off, the chart identifies the example, file or last graphed run still on screen. The teal curve is a fitted normal reference for absolute deviations. The statistics use the observed samples.
+**Live graph** starts on for all modes. Each family remembers your choice until Reset or exit. With the graph off, the chart identifies the example, file or last graphed run still on screen. The curve is a fitted normal reference for absolute deviations. The statistics use the observed samples.
 
 **Automatic by sampler** follows the current sampler. All four manual worker choices stay in effect across sampler changes. Reset restores Automatic. The worker limit is 4,096.
 
@@ -166,13 +169,13 @@ Coinflip asks before replacing an existing file. It writes a temporary file in t
 
 ## Versioning
 
-The current source file is `Coinflip_V1.20.pb`, while build scripts stamp a full build version into metadata and generated artifact filenames:
+The current source file is `Coinflip_V1.21.pb`, while build scripts stamp a full build version into metadata and generated artifact filenames:
 
 ```text
-1.20.YYMM.minute-of-month
+1.21.YYMM.minute-of-month
 ```
 
-For example, a May 2026 build may produce artifacts such as `Coinflip_V1.20.2605.01042.exe` and `Coinflip_V1.20.2605.01042_Setup.exe`.
+For example, a May 2026 build may produce artifacts such as `Coinflip_V1.21.2605.01042.exe` and `Coinflip_V1.21.2605.01042_Setup.exe`.
 
 ## Build Requirements
 
@@ -193,7 +196,7 @@ Build the app:
 Output executable:
 
 ```text
-build\Coinflip_V1.20.YYMM.minute-of-month.exe
+build\Coinflip_V1.21.YYMM.minute-of-month.exe
 ```
 
 Build the installer:
@@ -205,7 +208,7 @@ Build the installer:
 The installer build creates:
 
 ```text
-build\Coinflip_V1.20.YYMM.minute-of-month_Setup.exe
+build\Coinflip_V1.21.YYMM.minute-of-month_Setup.exe
 ```
 
 To sign the EXE and installer with a code-signing certificate already installed in the Windows certificate store:
@@ -244,7 +247,7 @@ Windows Smart App Control requires an RSA-based code-signing certificate from a 
 
 ## Releases
 
-Tagged releases and release artifact filenames should use the full stamped version number, for example `v1.20.2605.01042`.
+Tagged releases and release artifact filenames should use the full stamped version number, for example `v1.21.2605.01042`.
 
 Previous public release notes
 
@@ -271,14 +274,15 @@ Coinflip does not transfer information to other networked systems unless specifi
 3. If using binomial mode, choose the binomial method.
 4. Optionally enable file output.
 5. Start the run.
-6. Watch progress, throughput in `cf/ms`, total coin flips, sigma-scaled maxima, and the live plot. The window follows Windows display scaling, applies a fixed 9/8 UI boost, opens directly maximized to the current Windows work area, and keeps controls at their selected View scale while the graph, run log, and status areas use extra window space.
+6. Watch progress, throughput in `cf/ms`, total coin flips, sigma-scaled maxima, and the live plot. Coinflip opens maximized. Use **View > Fit to window** to scale the controls when you snap or resize the window. Turn it off to keep your selected zoom and use scrollbars in smaller windows.
 7. Load saved deviation files later for plot analysis if needed.
 
 ## Repository Contents
 
 ```text
-Coinflip_V1.20.pb
+Coinflip_V1.21.pb
 Bartos-2025-350757-flips.pdf (CC BY 4.0)
+Coinflip_V1.20.pb (display scaling and statistical interpretation)
 Coinflip_V1.19.pb (previous layout and worker policy)
 Coinflip_V1.18.pb (previous worker defaults)
 Coinflip_V1.17.pb (graph processing changes)
