@@ -1,7 +1,7 @@
 #define AppName "Coinflip"
-#define AppVersion "1.18.2612.34579"
-#define AppExeName "Coinflip_V1.18.2612.34579.exe"
-#define AppSetupName "Coinflip_V1.18.2612.34579_Setup.exe"
+#define AppVersion "1.20.2612.35181"
+#define AppExeName "Coinflip_V1.20.2612.35181.exe"
+#define AppSetupName "Coinflip_V1.20.2612.35181_Setup.exe"
 #define AppPublisher "John Torset"
 #define AppURL "https://github.com/JTorset66/Coinflip"
 #define AppIconName "Noto_Emoji_Coin.ico"
@@ -21,7 +21,7 @@ AppVerName={#AppName} {#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 OutputDir=build
-OutputBaseFilename=Coinflip_V1.18.2612.34579_Setup
+OutputBaseFilename=Coinflip_V1.20.2612.35181_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -59,8 +59,8 @@ SelectDirDesc=Choose the installation folder.
 SelectDirLabel3=Setup will install Coinflip into the following folder.
 SelectDirBrowseLabel=Click Next to continue, or Browse to choose a different folder.
 ReadyLabel1=Setup is ready to install Coinflip.
-ReadyLabel2a=Coinflip is a Windows x64 fair-coin simulation and deviation analysis tool. It runs high-volume coin-flip experiments, measures how far each sample deviates from the expected 50/50 result, and plots live or loaded data against a bell curve.%n%nSetup will install Coinflip, create a desktop shortcut, and include the user README, full user manual, license, and third-party notices.%n%nClick Install to continue, or Back to review or change any settings.
-ReadyLabel2b=Coinflip is a Windows x64 fair-coin simulation and deviation analysis tool. It runs high-volume coin-flip experiments, measures how far each sample deviates from the expected 50/50 result, and plots live or loaded data against a bell curve.%n%nSetup will install Coinflip, create a desktop shortcut, and include the user README, full user manual, license, and third-party notices.%n%nClick Install to continue.
+ReadyLabel2a=Coinflip is a Windows x64 fair-coin simulation and deviation analysis tool. It runs high-volume coin-flip experiments, measures how far each sample deviates from the expected 50/50 result, and plots live or loaded data against a bell curve.%n%nSetup will install Coinflip, create a desktop shortcut, and include the user manual, the 350,757 flips paper, README, license and notices.%n%nClick Install to continue, or Back to review or change any settings.
+ReadyLabel2b=Coinflip is a Windows x64 fair-coin simulation and deviation analysis tool. It runs high-volume coin-flip experiments, measures how far each sample deviates from the expected 50/50 result, and plots live or loaded data against a bell curve.%n%nSetup will install Coinflip, create a desktop shortcut, and include the user manual, the 350,757 flips paper, README, license and notices.%n%nClick Install to continue.
 InstallingLabel=Please wait while Setup installs Coinflip and creates the desktop shortcut.
 FinishedHeadingLabel=Completing Coinflip Setup
 FinishedLabelNoIcons=Coinflip has been installed.
@@ -74,6 +74,7 @@ UninstalledMost=%1 uninstall complete.%n%nSome files could not be removed and ma
 Source: "build\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppIconName}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "INSTALLER_README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
+Source: "Bartos-2025-350757-flips.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "USER_MANUAL.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
@@ -257,7 +258,7 @@ begin
   BodyText.WordWrap := True;
   BodyText.Caption :=
     'Coinflip Setup includes a user README, full user manual, license, and third-party notices. ' +
-    'Use these buttons to read them now; the same files will also be installed with Coinflip.';
+    'Read them here. The installed Help menu also includes the 350,757 flips paper.';
 
   ButtonTop := BodyText.Top + BodyText.Height + ScaleY(18);
   CreateIncludedFileButton('Read README', ButtonTop, @ReadmeButtonClick);

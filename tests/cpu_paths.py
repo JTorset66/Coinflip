@@ -22,6 +22,8 @@ Define testGraph.i = Val(ProgramParameter(2))
 Define expectedWorkers.q = GetCpuCountCached()
 If testMode = #MODE_BINOMIAL
   expectedWorkers = ClampQ(expectedWorkers * expectedWorkers, 1, #POOL_MAX_THREADS)
+ElseIf testMode = #MODE_BUFFERED
+  expectedWorkers = ClampQ(expectedWorkers * 10, 1, #POOL_MAX_THREADS)
 EndIf
 SetGadgetState(#G_SamplerMode, testMode)
 HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)

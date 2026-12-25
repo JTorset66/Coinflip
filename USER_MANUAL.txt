@@ -1,472 +1,276 @@
-# Coinflip User Manual
+COINFLIP   |   USER MANUAL   |   V1.20
+=======================================
 
-This manual explains how to operate Coinflip, what each control does, how to read the results, and how to compare simulation modes without accidentally measuring the wrong thing.
+Why I made Coinflip
+-------------------
 
-Coinflip is a Windows x64 desktop application for high-volume fair-coin simulation, deviation analysis, method comparison, and throughput benchmarking.
+It started with a paper about 350,757 coin flips. I had a fairly simple question. If I did the same number of flips with a fair coin, how often would I get a result at least that far from half and half, just by chance?
 
-## 1. What Coinflip Measures
+That was the starting point. The program grew from there. Today I can try it once, repeat it millions of times or change the number of flips and see what happens.
 
-Coinflip runs many independent fair-coin samples. For each sample it compares the number of heads with the expected 50/50 result:
+Why 350,757?
+------------
 
-```text
-absolute deviation = |Heads - ExpectedHeads|
-```
+That is how many times the people in the study actually tossed coins. The researchers counted two things. Try tossing a coin that starts with tails up. If it lands tails up, that counts as the same side again. It does not count as heads.
 
-If a sample contains `350,757` flips, the expected number of heads is 175,378.5. Coinflip stores or plots how far the actual heads count moved away from that expected value.
+What the researchers counted
+-----------------------------
 
-Important terms:
+The study reported these totals for the same 350,757 tosses [1, sections 3.1 and 3.2].
 
-- `cf` means coin flips.
-- `cf/ms` means coin flips per millisecond.
-- `sample` means one full fair-coin experiment containing the configured number of flips.
-- `deviation` means how far a sample moved away from the expected heads count.
-- `1.00σ`, `2.00σ` and similar values express deviations in standard deviations of the heads count. A larger sigma value is a rarer result.
-- `max` is the largest deviation seen in the run.
+                                  Count       Share     Distance from halfway
+Heads                           175,421      50.01%        42 and a half
+Same side as at the start       178,079      50.77%     2,700 and a half
 
-Coinflip is designed for two related jobs:
+The shares above are the counts divided by the number of tosses, rounded to two decimal places. Halfway is 175,378 and a half.
 
-- Run strict or direct statistical simulations and inspect the deviation distribution.
-- Compare sampling methods and CPU paths by speed and statistical behaviour.
+The authors found a tendency for the starting side to come up again. The size of that effect varied from person to person. When the starting side was chosen at random, the authors found no evidence of an overall preference for heads or tails. Both findings can hold at the same time.
 
-## 2. The Main Window
+Where does 2,658 come in?
+-------------------------
 
-The main window is divided into these working areas:
+Subtract 175,421 from 178,079 and you get 2,658. That also happens to be the starting value in the Threshold box.
 
-- `Settings`: workload size, sampler mode, binomial method, output file settings, and worker policy.
-- `Run Log`: run history, progress messages, final speed/results, save/load/copy/analyse tools.
-- `Progress`: large percentage display while a run is active.
-- `Live status`: compact status line with progress, ETA, throughput, live speed, and max result.
-- `Plot`: distribution plot for live or loaded deviation data.
-- `Graph controls`: live graph toggle, load data file, and plot threshold.
+Both counts come from the same tosses. They overlap. A toss that starts and ends heads up counts in both. The difference of 2,658 is neither count's distance from halfway. Using 2,658 in Coinflip asks about a distance from halfway of that size. It does not calculate the chance of the difference between the two study counts.
 
-The app opens maximized and follows Windows display scaling. The View menu changes the app's own UI scale without changing the current window position.
+What does Coinflip calculate?
+-----------------------------
 
-The Help menu opens installed text documents with the user's default text editor:
+Imagine tossing a coin 350,757 times. Give heads a 50/50 chance each time, independent of the previous tosses. Coinflip counts the distance from halfway in either direction. It keeps the half in its calculations when you enter a whole number.
 
-- `User Manual`: this operating manual.
-- `README`: a shorter overview of the application.
-- `License`: the MIT license text.
-- `Third-Party Notices`: third-party attribution and license notes.
-- `About`: application version, purpose, and credits.
+- Enter 42 to look at the heads result. Either 175,421 heads or more, or 175,336 heads or fewer, counts as a hit. The chance of a hit in one sample is about 89 in 100 under this model.
 
-## 3. Quick Start
+- Enter 2,700 to look at the size of the same-side result. For this comparison, imagine that a hit on each toss means repeating the starting side. Assume each toss has an independent 50/50 chance of doing that. The chance of a result at least 2,700 and a half away from halfway in either direction is about 1 in 13 quintillion samples. That is roughly 1 in 13,000,000,000,000,000,000.
 
-1. Choose `Flips per sample`.
-2. Choose `Samples per block` and `Blocks per worker`.
-3. Choose `Sampler`: bit-exact or binomial.
-4. If using binomial mode, choose the binomial method.
-5. Choose a worker policy.
-6. Leave `Save output file` off unless you need a deviation file.
-7. Choose whether `Live graph` should be selected.
-8. Click `Start`.
-9. Wait for `Finished: complete`.
-10. Click `Analyse` in the Run Log to summarize the visible log.
+These two chances come from the binomial calculation in Coinflip. The researchers compared statistical models and also looked at differences between people and coins. Coinflip does not repeat that analysis or model how anyone tossed a coin.
 
-For method comparisons, run each method more than once. Very short runs can be affected by Windows scheduling, CPU boost, and timer resolution.
+The question I can answer is how often a result this far from halfway would occur under the assumptions I put in. The figure of 89 in 100, for example, does not mean there is an 89% chance the coin is fair.
 
-## 4. Workload Settings
+Open Help > 350,757 flips study (PDF) to read the published paper. The copy comes with Coinflip and works offline.
 
-Use positive whole numbers with optional thousands commas. Flip counts are limited to 2,147,483,647. Local batches support 1 to 65,535 samples, CLT K supports 1 to 1,000,000 and file buffers support 1 to 2,048 MiB. Totals must fit in signed 64 bits. Coinflip checks estimated buffers against half the currently available physical memory. The selected workload and method stay locked during a run.
+1. What is a sample?
+--------------------
 
-### Samples per block
+Set Flips per sample to 350,757. Tossing the coin that many times and counting the heads gives you one sample. Doing the whole thing again gives you a second sample. A run is all the samples you ask the program to do when you press Start.
 
-This is how many samples each worker processes in one run-block. Larger values reduce overhead but make each block longer.
+Coinflip looks at how far each count is from halfway. Too many heads or too few count equally. The largest distance in a run is called the maximum. A maximum of 2,104 heads means the biggest gap from halfway was 2,104 and a half when the number of flips was odd.
 
-### Blocks per worker
+2. The window and the menus
+---------------------------
 
-This is how many blocks each thread performs. Total samples are:
+Coinflip opens maximized. The title, the Run, View and Help strip, the text and the boxes follow the display and your View setting. Move the window to another monitor and Coinflip uses the scaling for that screen.
 
-```text
-threads x run-blocks/thread x instances/run-block
-```
+Fit to window starts on. It adjusts the size to the space you have. On a wide screen the controls grow with the available height and the extra width gives you more room for the log and graph. Small windows may still need scrollbars to keep the text readable.
 
-### Flips per sample
+Try View > 125% for larger writing. If two settings look the same, the window may already be full. Turn off Fit to window to keep the size you picked and use the scrollbars instead. This only changes Coinflip. It leaves your Windows settings alone.
 
-This is the number of coin flips inside each sample. Larger values make each sample more expensive and change the sigma scale.
+You can also press Alt+R for Run, Alt+V for View or Alt+H for Help. F10 opens Run. Double-click the title to switch between the maximized window and its previous size.
 
-### Output Buffer
+3. Try it
+---------
 
-Used only when `Save output file` is selected. Larger buffers reduce file-write overhead. It does not affect normal log saving.
+1. Leave Flips per sample at 350,757.
+2. Select Binomial and BTPE exact. Leave Worker policy on Automatic by sampler.
+3. Leave Live graph on and Save sample data off.
+4. Press Start. Read the last few lines of the log when it finishes.
+5. Try it again. Compare the averages and maxima. They can change even if the settings stay the same.
 
-### Batch size
+To try just one sample, select Custom and enter 1 for Workers. Set Samples per block and Blocks per worker to 1 as well. Check that the Samples box shows 1. Reset brings back the usual settings.
 
-The default is 10,000 samples. Larger batches reduce time spent waiting for other workers. Smaller batches publish progress more often. Coinflip also publishes the final partial batch when you stop.
+4. How much work am I asking it to do?
+--------------------------------------
 
-## 5. Sampler Modes
+Multiply Workers by Blocks per worker and then by Samples per block. For example, 24 workers doing 20 blocks of 10,000 samples each gives 4,800,000 samples. Changing the worker count changes the amount of work. Check the totals in the Worker policy box before starting.
 
-### Bit-Exact
+Flips per sample is the size of each experiment. Batch size controls how often workers pass their results back to the program. It does not change the planned sample count. The output buffer is only used when saving samples.
 
-Bit-exact mode generates random bits and counts them directly:
+You can type whole numbers with or without thousands commas. Press Enter or leave the box to update the totals. The settings used for a run stay locked until it finishes.
 
-```text
-1 bit = 1 coin flip
-1 = heads
-0 = tails
-```
+The largest allowed sample has 2,147,483,647 flips. Batch size can be 1 to 65,535. CLT draws can be 1 to 1,000,000. The output buffer can be 1 to 2,048 MiB. Coinflip checks the memory it needs before starting and warns you if a total is too large.
 
-Choose `Bit-Exact (xoshiro256++)` to generate and count bits in one pass. The five CPU paths give the same head counts for the same seed, worker count and workload. Choose `Bit-Exact (buffered RandomData)` to retain the older PureBasic bit generator.
+5. Which method should I use?
+------------------------------
 
-Choose `Run > Simulation seed` to repeat a run. Enter a whole number from 0 to 9,223,372,036,854,775,807 or type `auto` for a fresh seed each time. The setting applies to xoshiro256++ and all binomial methods. A blank entry or Cancel leaves it unchanged. Reset restores automatic seeding. The run log records the seed where applicable. The order of saved batches may vary with thread scheduling.
+Bit-Exact generates a random bit for each flip and counts the heads. The fast choice is xoshiro256++. Buffered RandomData is the older option.
 
-Use bit-exact mode when you want the closest model of actual flip-by-flip generation.
+Binomial draws the number of heads for a sample in one go. If you want to see how often a fair coin could give a particular result, this is usually much quicker. The speed shown as equivalent flips tells you how many individual tosses those samples represent.
 
-### Binomial
+6. Binomial methods
+-------------------
 
-Binomial mode samples the number of heads directly from `Binomial(n, 0.5)`, then computes the same deviation:
+BTPE exact is the default [5]. For 60 flips or fewer it uses BTRD. BTRD exact and CPython exact give you two other ways of doing the same experiment.
 
-```text
-|Heads - n/2|
-```
+CLT gives a rough answer. K is the number of random draws it adds together. There is a limit to how far out it can go. That limit appears in the log. Use an exact method for rare results.
 
-This avoids generating every individual coin flip bit. It is much faster and is suitable when the deviation distribution is what matters.
+7. Which counting method does my computer use?
+----------------------------------------------
 
-Use binomial mode when you want high-speed statistical experiments or want to compare binomial engines.
+For Bit-Exact, leave Kernel on Auto-detect. Coinflip checks what the processor and Windows support. SWAR is the basic choice. POPCNT, AVX, AVX2 and AVX-512 use different processor instructions to count the bits. If the method you select is unavailable, Coinflip tells you and uses one that works.
 
-## 6. Binomial Methods
+8. Workers and repeat runs
+--------------------------
 
-These controls matter only when `Sampler` is set to `BINOMIAL`.
+Windows tells Coinflip how many logical processors it can use. Suppose you have 24, as on the computer used for these examples. With Automatic by sampler selected you get
 
-### BTPE Exact
+- 24 workers for xoshiro256++, one per logical processor.
+- 240 for buffered RandomData, ten per logical processor.
+- 576 for Binomial, which is 24 times 24.
 
-An exact binomial sampler. For 60 flips or fewer it uses the small-sample fallback via BTRD. Usually very fast for the workload sizes used by Coinflip.
+The limit is 4,096. You can select Logical CPUs, Logical CPUs squared, 1,024 workers or Custom. A manual choice stays put when you change methods. Reset returns to Automatic.
 
-### BTRD Exact
+To repeat a run, use Run > Simulation seed. Enter a whole number from 0 to 9,223,372,036,854,775,807. Keep the method, worker count and workload the same. The order in which batches reach the file may change. Enter auto for a fresh seed. Cancel or a blank entry leaves the setting alone. Buffered RandomData cannot replay a seed. Reset restores automatic seeding.
 
-Another exact binomial sampler. It can be faster or slower than BTPE depending on workload and CPU behaviour.
+9. Saving the samples
+----------------------
 
-### CLT K Approx
+For ordinary runs leave Save sample data off. You can still save the log. To keep every distance, tick Save sample data and check the filename, format and size in File output. A large run can fill a drive. Coinflip suggests a new filename in Documents and checks before replacing a file.
 
-An approximate normal/central-limit style sampler using `K` uniforms. It is not exact. It has a finite tail cap shown in the log, such as:
+Use .cfdata to keep the half when the number of flips is odd. Choose .data only for compatibility with older files. The older format rounds the midpoint down before taking the difference and stops at 65,535. Its results can differ from the live graph.
 
-```text
-CLT tail cap: +/-8.49s
-```
+Coinflip writes a temporary file and checks its size before replacing the destination. If the final rename fails, look in the log for the recovery path. Stopping saves the samples already completed.
 
-Use this for speed/approximation experiments, not when you need exact binomial tails.
+10. Reading the graph
+----------------------
 
-### CPython Exact
+The first graph is an example. Check the label above the graph to see which data you are looking at. Live graph starts on for every method. If you turn it off, the last graph stays on the screen. The log still gives the result of the new run. Coinflip remembers your choice separately for Bit-Exact and Binomial until you reset or exit.
 
-An exact path inspired by CPython-style binomial generation behaviour. Useful as another exact comparison point.
+The teal curve is a guide drawn from the average and spread of your distances. The shaded part covers one standard deviation on each side of the average. The blue mark is your maximum. The orange mark is your threshold. The graph is a picture of the sample data. The program calculates the chances at the end separately.
 
-## 7. Bit-Exact kernel
+Try changing Threshold after a run. Enter 42, press Enter and look at At or above. Then try 2,700. You are counting how many samples got at least that far from halfway. You can enter 0 to 65,535. The last group also counts any larger distances. The maximum still uses the full value.
 
-Kernel policy matters only in bit-exact mode. It controls how generated random bits are counted.
+11. Starting and stopping
+--------------------------
 
-Options include:
+Start uses the figures in the boxes. Stop keeps the samples already done, including the finished part of each batch. The final comparison uses that smaller number. Reset stops a running simulation first and then restores the defaults.
 
-- `SWAR`: portable scalar fallback.
-- `POPCNT`: scalar hardware popcount.
-- `AVX`: 128-bit vector popcount emulation.
-- `AVX2`: 256-bit vector popcount emulation.
-- `AVX-512`: native vector popcount when supported by CPU and OS.
-- `Auto-detect`: chooses the best available supported path.
+12. Reading the run log
+------------------------
 
-If a forced kernel is unavailable, Coinflip logs a note and falls back to an available mode.
+Plan tells you what you asked for. Work shows how it was split up. Stats gives a quick estimate before the run. So far shows how many samples are in, the biggest distance yet and how many standard deviations that is.
 
-## 8. Worker policy
+The clock runs from the time the workers start to the time the last worker finishes. It leaves out the opening estimate, closing the file and calculating the final comparison. The average speed covers the run so far. The live speed puts one fifth of the weight on the newest reading. Workers report in batches, so the speed will move up and down.
 
-Coinflip uses worker threads for simulation work.
+The full count has commas to make it easier to read. The short count beside it is rounded. The letters cf/ms mean flips per millisecond. Rate is the number of complete samples per second. A short run can finish before the first speed reading.
 
-Worker policies:
+How to read the last lines
+--------------------------
 
-- `Automatic by sampler` is the default. Both Bit-Exact choices use one worker per logical CPU. All binomial methods use the square of that count. The maximum is 4,096.
-- `Logical CPUs squared` always uses the squared count up to that limit.
-- `Logical CPUs` always uses one worker per logical CPU.
-- `Custom` accepts 1 to 4,096 workers.
-- `1,024 workers` sets a fixed count and disables the custom input.
+Say I stop after 169,653,829,471 samples. Each sample has 350,757 flips. My biggest distance is shown as 2,104 heads. That means 2,104 and a half. What can I make of it?
 
-On a 24-logical-CPU machine, Auto selects 24 Bit-Exact or 576 binomial workers. Changing sampler preserves an explicit policy. Reset restores Auto. At 10,000 instances and 20 blocks per worker the 1,024 preset produces 204,800,000 samples. A larger worker count also increases the total workload unless you adjust the block count or instances. Use samples per second to compare different totals. Preparing a larger worker pool can take longer. Coinflip reuses the pool while the count stays the same.
+- One sample. A fair coin would get at least that far from halfway about once in 832 billion samples.
+- Whole run. With all those tries, the chance of seeing it at least once grows to about 18 in 100.
+- Maximum percentile. About 82 in 100 runs of that size would finish with a biggest distance of 2,104 or less. Ties count in both comparisons, so the two percentages need not add up to 100.
+- Middle 90%. In roughly 9 out of 10 runs of that size, the largest displayed distance falls between 1,991 and 2,159. The observed maximum of 2,104 is in that range.
+- Threshold. At 2,658 the chance of a hit in the whole run is about 1 in 21 million. Seeing zero hits is quite normal.
+- Average wait. At 229,373,658 samples per second the average wait for one hit at 2,658 comes to about 493 years. You could get one tomorrow or wait far longer. The program has no way of knowing when the next hit will come.
 
-More threads can improve throughput, but too many can also increase scheduling overhead. For stable benchmarks, keep the same worker policy across compared runs.
+If you stop because you just saw an unusual result, keep that in mind. The comparison assumes you chose the number of samples in advance. It describes other runs of that size. It cannot tell you the odds of the coin being fair.
 
-## 9. Save Output File
+Why are there two standard deviations?
+--------------------------------------
 
-Coinflip suggests an unused filename in Documents. Select `Save output file` and choose the extension before starting. Loading data leaves the output path alone. The next run uses a fresh default name after a successful save.
+In a sample of 350,757 flips, the number of heads can fall on either side of halfway. Its standard deviation is 296.12 heads. That is the yardstick for the sigma figure on the Result line.
 
-- **Exact `.cfdata`** is the default. It preserves half-head deviations for odd flip counts. At 350,757 flips, both 175,378 and 175,379 heads are 0.5 from the midpoint.
-- **Legacy `.data`** is compatible with earlier versions. It stores the absolute difference from the integer midpoint (rounded down), limited to 65,535. For odd counts or large deviations, reloading a legacy export can give different statistics from the live graph.
+The graph puts both sides together. Being 100 heads below halfway and being 100 heads above halfway give the same distance. The average distance is about 236 heads. The standard deviation of those distances is 178.51 heads. Compare the graph's SD with the SD on the Fair coin line.
 
-Both formats are little-endian. Exact files start with ASCII `CFDATA1` followed by a zero byte and an eight-byte flip count. Each four-byte integer after that holds twice the absolute deviation. Divide by two for heads. Legacy files have no header and contain one unsigned two-byte integer per sample.
+For anyone who wants to check the sums
+--------------------------------------
 
-Coinflip asks before replacing an existing file. It writes a temporary file in the destination directory and checks its size before replacement. Stopping keeps completed samples. A failed save leaves the destination intact. If the final rename fails, the log gives the recovery path.
+These are the rules Coinflip uses for its comparison. The published sources are listed at the end of this manual.
 
-## 10. Live Graph and Plot Behaviour
+- For n fair flips the chance of exactly k heads is the number of ways to choose k places out of n, divided by 2 to the power n. The distance D is the size of the gap between k and n/2, ignoring the sign [2].
+- Coinflip adds the probabilities on both sides of halfway. It includes the threshold itself. To keep tiny chances from disappearing, it sums from the outside in. The average distance is the sum of each distance times its probability. For the SD of the distances, start with n/4, subtract the square of the average distance, then take the square root [2].
+- If p is the chance of a hit in one sample, the chance of no hits in m independent samples is (1 - p)^m. Subtract this from 1 for the chance of at least one hit [3]. For example, if p is one half and I try twice, there is only one chance in four of missing both times.
+- To get the percentile, Coinflip counts runs where the maximum is at or below the observed result. It uses the 5th and 95th percentiles for the middle 90%. To find the average maximum it adds the chances of reaching each whole step and includes the half-step for odd n. These are numerical calculations using the binomial distribution. Very small chances may be shown as an upper limit.
+- The opening estimate uses a quick approximation based on a bell curve and both tails [4]. The last lines use the number of samples actually completed and the binomial probabilities. That is why the two figures may differ slightly even after a full run.
+- For independent tries with a fixed chance p greater than zero, the average number of tries for the first hit is 1/p [6]. Coinflip uses the speed of this run. If the threshold is higher than any possible distance, the log says it is impossible.
+- For the CLT method the fair-coin figures are a comparison only. CLT can miss rare results. Choose BTPE exact [5] or Bit-Exact when those results matter.
 
-`Live graph` starts on in every mode. A dark blue checkmark shows that it is selected. You can change it before a run. Coinflip remembers the choice for each family until Reset or exit.
+13. Saving or loading a log
+----------------------------
 
-- Selected: Coinflip collects plot statistics during the run and refreshes the graph.
-- Not selected: Coinflip skips live graph collection for maximum benchmark speed and leaves the previous plot visible.
+Save writes the visible log to a text file. With Append selected, the new part goes at the end of that file with the time and version. With Append off, Save replaces the file. Load replaces the log in the window, so save anything you want to keep first.
 
-The graph selection is captured at run start and locked for the whole run. This is important for fair benchmarking: the log label matches the actual run behaviour.
+Copy puts the full log on the clipboard. Right-click to copy a selection. Clear empties the log in the window. It leaves files on disk alone.
 
-The plot can also show saved `.cfdata` and `.data` files loaded with `Load data...`.
+14. Comparing runs
+-------------------
 
-The chart labels the current source as example data, a loaded file, live samples or the last graphed run. The teal curve is a fitted normal reference. Darker shading marks one observed standard deviation on either side of the mean. Blue marks the maximum. Orange marks the threshold and occupied bins at or above it. Absolute deviations have a folded distribution. The chart and the Absolute deviation line use the measured spread of absolute deviations. The result in σ uses the theoretical standard deviation of the heads count. With 350,757 flips, this is 296.12 heads.
+Press Analyse to compare the finished runs in the log. Stopped, failed and unfinished runs stay out of the speed comparison. You can still read the comparison at the end of a stopped run in the log.
 
-### Threshold
+Key Takeaways gives the main results. Model Comparison groups the runs by method. Run Details lists the fastest runs. Speed and Result Check compares Bit-Exact and Binomial. Graph Impact compares runs with the same method and the graph on and off. A positive figure means the graph-on run was faster.
 
-The threshold marks high-deviation values on the plot and counts how often deviations reach or exceed that threshold.
+The Analyse window has its own Save, Copy and Append controls. Its Append setting is separate from the one for the log.
 
-Changing the threshold while stopped recalculates the count and markers. Values above 65,535 are counted in the final bin. The maximum and moments retain full precision. During a run, the threshold is locked so live statistics remain consistent.
+15. Why does the maximum change so much?
+-----------------------------------------
 
-## 11. Running, Stopping, and Resetting
+You only need one unusual sample to change the maximum. When comparing methods, look at several runs. A result close to the expected maximum in one run tells you very little about which method is better.
 
-### Start
+The Analyse report uses the quick estimate for the original plan to compare completed runs, including older logs. The last lines in a new run use the binomial calculation described in section 12. A part per million is shown as ppm. Standard deviations and multiples of sigma use two decimal places.
 
-Starts a run with the current settings. The app logs:
+16. Comparing speed
+-------------------
 
-- version
-- system and CPU
-- plan
-- output state
-- graph state
-- expected max statistics
-- sampler mode
-- final result and speed
+Keep the sample count and the flips per sample the same. Leave file output off unless you are measuring the time it takes to write a file. Run each test a few times and swap the order. Windows and the processor can make a short test faster one time and slower the next.
 
-### Stop
+17. Opening a data file
+------------------------
 
-Requests a graceful stop. Workers publish completed samples, including partial batches, before the run finalizes. Stopped runs may have fewer samples than planned, and the log records actual completed samples.
+Use Load data for .cfdata and .data files. Use Load in the log for a text log. Loading data does not change the filename selected for the next save.
 
-### Reset
+If you write your own reader, .cfdata starts with CFDATA1, a zero byte and an eight-byte flip count. Each four-byte value after that is twice the distance in heads. Divide by two. The older .data file has no header and uses two bytes per sample. Both store the lowest byte first.
 
-Restores defaults. If a run is active, Coinflip stops first and then resets.
+18. What gets remembered?
+--------------------------
 
-## 12. Reading the Run Log
+Coinflip saves your View percentage, Fit to window and the two Append settings in your Windows user profile. Save any log or analysis you want to keep before closing.
 
-The Run Log records all visible run information. A completed run includes:
+19. A few common questions
+---------------------------
 
-- `Run`: app version.
-- `System`: Windows version.
-- `CPU`: processor name.
-- `Plan`: samples, flips per sample, and threads.
-- `Plan cf`: total planned coin flips.
-- `Work` gives blocks per worker, samples per block and the local batch size.
-- `Output`: output file state.
-- `Graph`: selected or not selected.
-- `Stats` gives the fair-coin standard deviation and, for large experiments, an estimated maximum absolute deviation and approximate central 90% range. Some fair runs will fall outside it.
-- `Seed` identifies the random stream for replayable samplers. Buffered RandomData has no replay seed.
-- `Mode`: sampler and method/kernel.
-- `Finished`: complete, stopped early or failed. Analyse excludes interrupted and failed runs.
-- `Result`: max deviation, percent, and sigma.
-- `Speed` gives average cf/ms. Binomial rates indicate equivalent flips because these samplers draw head counts directly.
-- `Rate` gives completed samples per second.
-- `Absolute deviation` gives the observed mean, population standard deviation and number of samples reaching the threshold when the graph collected data.
+Why does the graph still show my previous run? Check Live graph before pressing Start. With it off, Coinflip leaves the last graph in place.
 
-The status bar and periodic log use full rates from the same high-resolution worker timer as the final result. Avg divides the completed flip count by elapsed milliseconds. Live starts with that average and then weights each fresh interval by 20% and the previous live rate by 80%. Workers report in batches. Live may fluctuate as batches finish.
+Why is Binomial much faster? It draws a count for the whole sample. Bit-Exact generates the individual bits.
 
-Rates appear after 500 ms or when the run finishes. After completion, the final average replaces the live readings. A short run can finish before any intermediate rate appears. Subsecond runs show elapsed milliseconds.
+Why does Analyse show no complete runs? Check that the visible log contains a full run with its Mode, Result and Speed lines.
 
-The full flip count and full rate are accompanied by a shorter number with up to three digits. Coinflip chooses the smallest unit that fits after rounding. For instance, 1,683,633,600,000 flips appear as 2 trillion flips. At 16,836,336,000,000 flips the summary reads 17 trillion. Grouping commas do not count as digits.
+Why does the sample file look like nonsense in a text editor? It holds numbers in binary form. Use Load data instead.
 
-The maximum estimate is calculated from the plan before workers start. The elapsed time covers worker release through the last worker finishing. The estimate and screen updates after completion are excluded.
+20. Privacy
+-----------
 
-The log only keeps what is currently visible in the log window. The Analyse button analyses the current visible log only.
+The program runs locally. It does not upload your results. Keep in mind that a saved log includes information about your computer.
 
-## 13. Log Buttons
+21. Installed files
+-------------------
 
-### Load
+The usual location is Program Files\Coinflip. Setup adds a desktop shortcut. Help opens this manual, README.txt, LICENSE.txt, THIRD_PARTY_NOTICES.txt and Bartos-2025-350757-flips.pdf. You need a PDF reader to open the paper. Save your work before running setup or uninstalling.
 
-Loads a saved text log into the Run Log. Loading replaces the visible log contents.
+Where the figures come from
+---------------------------
 
-### Save
+[1] The experiment that started Coinflip
+František Bartoš and coauthors (2025). Fair Coins Tend to Land on the Same Side They Started: Evidence from 350,757 Flips. Journal of the American Statistical Association, 120(552), 2118–2127. Sections 3.1 and 3.2 give the two counts.
+https://doi.org/10.1080/01621459.2025.2516210
 
-Saves the current visible Run Log to a text file.
+[2] The average distance from halfway
+Daniel Berend and Aryeh Kontorovich (2013). A sharp estimate of the binomial mean absolute deviation with applications. Statistics & Probability Letters, 83, 1254–1259. Equation (1) gives a way to check the average. Coinflip adds up the same distances using their binomial probabilities.
+https://doi.org/10.1016/j.spl.2013.01.023
 
-### Append
+[3] The largest result in many tries
+Satya N. Majumdar, Arnab Pal and Grégory Schehr (2020). Extreme value statistics of correlated random variables: A pedagogical review. Physics Reports, 840, 1–32. Section III, equation (6), explains the rule for independent samples. Coinflip applies that rule to the possible coin counts.
+https://doi.org/10.1016/j.physrep.2019.10.005
+Free author copy at https://arxiv.org/abs/1910.10667
 
-Controls log saving only.
+[4] The quick estimate before a run
+Armengol Gasull, Maria Jolis and Frederic Utzet (2015). On the norming constants for normal maxima. Journal of Mathematical Analysis and Applications, 422, 376–396. This covers the large-sample approximation behind the opening estimate.
+https://doi.org/10.1016/j.jmaa.2014.08.025
 
-- Off: Save replaces the selected text file.
-- On: Save appends to the selected text file.
+[5] How BTPE draws the number of heads
+Voratas Kachitvichyanukul and Bruce W. Schmeiser (1988). Binomial Random Variate Generation. Communications of the ACM, 31(2), 216–222.
+https://doi.org/10.1145/42372.42381
 
-This setting is remembered between app launches.
-
-Saved and appended text sections include a header with time and version:
-
-```text
-============================================================
-Saved 2026-05-10 19:00:00  |  Version 1.18.xxxx.xxxxx
-============================================================
-```
-
-or:
-
-```text
-============================================================
-Appended 2026-05-10 19:00:00  |  Version 1.18.xxxx.xxxxx
-============================================================
-```
-
-### Analyse
-
-Builds a summary report from completed runs in the current visible log.
-
-### Clear
-
-Clears the Run Log window.
-
-### Copy
-
-Copies the full Run Log to the clipboard.
-
-Right-click in the log can copy selected text, or the whole log if nothing is selected.
-
-## 14. Analyse Window
-
-The Analyse window summarizes the current visible Run Log.
-
-It can handle:
-
-- one run
-- repeated runs of one model
-- partial model sets
-- multiple models
-- bit-exact and binomial mixed together
-- graph selected/not-selected pairs
-
-Important sections:
-
-### Key Takeaways
-
-Shows the fastest run, best average model, graph impact summary, and best fit to expected max when available.
-
-### Graph Impact by Model
-
-Compares graph selected vs not selected per matched model.
-
-This section is only meaningful when the same model has at least one selected and one not-selected run.
-
-The impact column is relative to `not selected`:
-
-- `+5%` means graph selected was faster.
-- `-5%` means graph selected was slower.
-
-For proper graph testing, run the same model both ways several times.
-
-### Speed and Result Check
-
-Shows the fastest bit-exact run, fastest binomial run, binomial-vs-bit-exact speed ratio, and expected-max fit.
-
-### Model Comparison
-
-Shows average, best, slowest, max sigma, fit error, and graph selected/not-selected counts for each model.
-
-### Run Details
-
-Shows the top runs by speed from the visible log.
-
-### Save, Copy, and Append
-
-The Analyse window has its own `Save`, `Copy`, and `Append` controls.
-
-- `Save`: saves the analysis summary to a text file.
-- `Copy`: copies the analysis summary.
-- `Append`: controls analysis saving only.
-
-The analysis append setting is separate from the log append setting and is remembered between launches.
-
-Right-click in the analysis text can copy selected lines, or the whole summary if nothing is selected.
-
-## 15. Understanding Accuracy and Expected Max
-
-Head counts and rates display as whole numbers. Standard deviations and sigma multiples display with two decimal places. A head count is an integer. With 350,757 flips, the midpoint is 175,378 and a half. The display drops the half only after finding the absolute deviation, so either nearest count displays as zero. A maximum deviation of 1,717 and a half displays as 1,717. The exact file, threshold checks and statistics retain that half.
-
-Results below one percent also show parts per million (ppm). Expected ranges are given in heads. The symbol σ identifies standard deviations. Older logs used s. Analyse reconstructs the half-step from the flip count and recomputes the expected range from the plan. It can also read the older decimal logs. Fit reports mean absolute error in sigma units to two decimal places.
-
-The Analyse report compares observed and expected maximum sigma.
-
-- low fit error means the observed maximum was close to the expected max
-- `in range` counts how many runs were inside the expected range
-
-This is a rough run-level check, not a proof that two methods are identical. Use repeated runs for stronger confidence.
-
-## 16. Benchmarking Guidance
-
-For fair comparisons:
-
-- Keep workload settings identical.
-- Keep worker policy identical.
-- Keep output file off unless you are testing file-output cost.
-- Compare graph selected and not selected with the same model.
-- Run each model several times.
-- Use Analyse averages, not a single run, when possible.
-- Compare the elapsed milliseconds. Timing runs from the worker start signal to the last worker finishing. It includes writing full buffers and excludes the final file close and UI refresh.
-- Do not change settings during a run.
-
-Bit-exact runs are much slower than binomial runs because bit-exact mode generates and counts individual random bits.
-
-Binomial methods can be billions of `cf/ms` because they sample heads directly rather than generating every bit.
-
-## 17. Loaded Data Files
-
-`Load data...` loads an exact `.cfdata` or legacy `.data` file created by `Save output file` and redraws the plot from that file.
-
-This does not load a Run Log. Use the Run Log `Load` button for text logs.
-
-Loaded data is useful when you want to inspect a saved run's distribution without rerunning the simulation.
-
-## 18. Persistence
-
-Coinflip remembers:
-
-- View scale.
-- Log append setting.
-- Analysis append setting.
-
-These are stored in the user's application data area.
-
-Run logs and analysis summaries are not automatically saved. Use `Save` if you want to keep them.
-
-## 19. Troubleshooting
-
-### The graph seems to affect speed
-
-That is expected. Live graph collection gathers statistics and refreshes the plot. For maximum speed, clear `Live graph` before starting the run.
-
-### Graph selected sometimes looks faster than not selected
-
-Small differences can happen due to Windows scheduling, CPU boost, timer resolution, and short runs. Use repeated runs and Analyse averages.
-
-### A binomial method is much faster than bit-exact
-
-That is expected. Binomial mode samples the number of heads directly. Bit-exact mode performs flip-by-flip bit generation and counting.
-
-### A saved deviation file looks unreadable in a text editor
-
-Both formats are binary. Use Load data to inspect them.
-
-### Analyse says no complete runs were found
-
-The visible log must contain completed runs with `Mode`, `Result`, and `Speed` lines.
-
-### Analyse does not compare graph selected/not selected
-
-Run the same model at least once with graph selected and at least once with graph not selected.
-
-### The installer closes a running app
-
-The installer is configured to close Coinflip during install, repair, reinstall, or uninstall so files can be replaced cleanly.
-
-## 20. Privacy
-
-Coinflip does not send data to networked services. Saved logs, analysis summaries, and deviation files remain local unless the user moves or shares them.
-
-## 21. Installed Files
-
-The installer places Coinflip under:
-
-```text
-Program Files\Coinflip
-```
-
-It also installs:
-
-- `README.txt`
-- `USER_MANUAL.txt`
-- `THIRD_PARTY_NOTICES.txt`
-- `LICENSE.txt`
-
-The repository may keep source documents as Markdown, but the installer places readable `.txt` copies beside the application so the Help menu can open them with the user's default text editor.
-
-The installer creates a desktop shortcut and does not create startup entries or tray behaviour.
+[6] How long you might have to wait
+OpenStax, Introductory Statistics, section 4.4, Geometric Distribution. This textbook explains the number of independent tries up to and including the first hit. Coinflip divides that average by your measured speed.
+https://openstax.org/books/introductory-statistics/pages/4-4-geometric-distribution

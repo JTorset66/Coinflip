@@ -1,91 +1,42 @@
-# Coinflip User README
+COINFLIP   |   V1.20
 
-Coinflip is a Windows x64 desktop application for high-volume fair-coin simulation and deviation analysis.
+HOW COINFLIP STARTED
 
-It runs repeated fair-coin experiments, measures how far each sample moves away from the expected 50/50 result, and shows the results in a live distribution plot.
+I read a paper about 350,757 coin flips and wondered how often a fair coin could give a result that far from halfway in one try. I started with that question. Now I can repeat the test as many times as I like and compare different ways of running it.
 
-For full operating instructions, see `USER_MANUAL.txt` installed with Coinflip. The installer places readable `.txt` copies of the README, user manual, license, and third-party notices beside the app.
+The researchers counted 175,421 heads. They also counted 178,079 tosses where the starting side came up again. If a coin starts tails up and lands tails up, that counts towards the second total only.
 
-## What Coinflip Measures
+The authors found a tendency for the starting side to come up again. The size of that effect varied from person to person. When the starting side was chosen at random, the authors found no evidence of an overall preference for heads or tails. Both findings can hold at the same time.
 
-For each sample, Coinflip counts heads and compares that count with the expected number of heads:
+Both counts come from the same tosses. They overlap. A toss that starts and ends heads up counts in both. The difference of 2,658 is neither count's distance from halfway. Using 2,658 in Coinflip asks about a distance from halfway of that size. It does not calculate the chance of the difference between the two study counts.
 
-```text
-absolute deviation = |Heads - ExpectedHeads|
-```
+The manual shows how to check each distance separately. The model assumes independent tosses and a 50/50 chance each time. It tells you how often you might see a result that far from halfway under those assumptions. It cannot tell you the probability that a particular coin is fair.
 
-Example: if a sample contains 1,000 flips, the expected number of heads is 500. If the sample produces 527 heads, the deviation is 27.
+Open Help > 350,757 flips study (PDF) for the published paper. It works offline. The user manual explains the results, including why one unusual sample is easier to find when you have billions of tries.
 
-## Main Functions
+TRY IT
 
-- Run large fair-coin simulation batches.
-- Choose how many flips are included in each sample.
-- Run multiple worker threads for high-throughput testing.
-- Compare strict bit-level simulation with direct binomial sampling.
-- Watch progress, throughput, estimated time remaining, and largest deviation seen.
-- View a live bell-curve style plot of the deviation distribution.
-- Mark and count rare high-deviation events above a chosen threshold.
-- Save deviation results to a deviation file.
-- Load saved deviation files later and inspect them in the plot view.
-- Use a DPI-aware Windows layout that follows the active display scaling setting.
-- Use a fixed 9/8 UI boost so a 200% Windows display renders controls and text closer to a 225% scale.
-- Open the main window directly maximized to the current Windows monitor work area.
-- Fit controls and the graph inside the opening window without scrollbars.
-- Change View scale without moving or resizing the current window.
-- Resize the main window with fixed-size controls while the graph, run log, and status areas use extra space.
-- Maximize to the current Windows monitor work area at any Windows DPI or View scale.
-- Press Enter in numeric input boxes to update the related totals/settings without clicking another field.
-- Use stable child-window clipping, buffered helper/status/progress/plot surfaces, and redraw-suppressed log appends to reduce flicker.
-- Read the progress percentage as high-contrast white text with a black outline.
-- Read compact run log entries that keep planned setup separate from final results, with `cf/ms` speed text and named total-cf summaries.
-- Save, load, copy, and analyse the current visible Run Log.
-- Save or copy Analyse summaries, including repeated-run stability, graph selected/not-selected comparison, and bit-exact vs binomial speed/fit checks.
-- Open the installed user manual, README, license, and third-party notices from the Help menu.
+Leave the settings as they are and press Start. Each sample has 350,757 flips. At the end, look for the largest distance from halfway. Run it again and compare the two averages and the two largest distances.
 
-## Simulation Modes
+For a single sample, set Worker policy to Custom. Put 1 in Workers, Blocks per worker and Samples per block. Reset brings the settings back.
 
-### Bit-Exact
+WHICH METHOD?
 
-Bit-exact mode generates random bits and counts them directly:
+Bit-Exact generates one bit for each coin flip. Binomial draws the number of heads directly. BTPE exact is the default. CLT is a rough estimate and can miss rare results.
 
-- `1 bit = 1 coin flip`
-- `1 = heads`
-- `0 = tails`
+Automatic by sampler uses one worker per logical processor for xoshiro256++, ten for buffered RandomData and the square of the processor count for Binomial. The limit is 4,096. If you pick a worker count yourself, it stays put when you change methods.
 
-Strictest simulation path. Coinflip can use optimized CPU counting paths when available.
+READING THE RESULTS
 
-### Binomial
+The biggest distance is measured in heads. With an odd number of flips the display leaves out the final half, and the calculations keep it. Standard deviations show two decimal places.
 
-Binomial mode samples the number of heads directly from `Binomial(n, 0.5)`, where `n` is the number of flips per sample.
+The chances at the bottom of the log assume a fair coin. Look at both the chance for one sample and the chance of seeing it at least once in the whole run. If you stop early, the program uses the samples you finished. The average waiting time assumes the same speed. It is no promise of when you will see a hit.
 
-Produces the same deviation metric and is useful for fast statistical analysis. Several binomial engines are available in the program.
+VIEW AND FILES
 
-## Output Files
+Use View to change the writing and the size of the controls. Fit to window follows your monitor and the room available. Turn it off if you prefer a fixed zoom. Save keeps a text log. Save sample data writes a separate file for the graph. Choose .cfdata to keep the half steps.
 
-Coinflip suggests an unused filename in Documents. Select `Save output file` and choose the extension before starting. Loading data leaves the output path alone. The next run uses a fresh default name after a successful save.
+Help > User manual includes a worked example and the references behind the calculations. Help > 350,757 flips study (PDF) opens the paper by Bartoš and colleagues in the Journal of the American Statistical Association, 2025.
+https://doi.org/10.1080/01621459.2025.2516210
 
-- **Exact `.cfdata`** is the default. It preserves half-head deviations for odd flip counts. At 350,757 flips, both 175,378 and 175,379 heads are 0.5 from the midpoint.
-- **Legacy `.data`** is compatible with earlier versions. It stores the absolute difference from the integer midpoint (rounded down), limited to 65,535. For odd counts or large deviations, reloading a legacy export can give different statistics from the live graph.
-
-Both formats are little-endian. Exact files start with ASCII `CFDATA1` followed by a zero byte and an eight-byte flip count. Each four-byte integer after that holds twice the absolute deviation. Divide by two for heads. Legacy files have no header and contain one unsigned two-byte integer per sample.
-
-Coinflip asks before replacing an existing file. It writes a temporary file in the destination directory and checks its size before replacement. Stopping keeps completed samples. A failed save leaves the destination intact. If the final rename fails, the log gives the recovery path.
-
-## Basic Use
-
-1. Choose the number of flips per sample.
-2. Choose the sample count and worker policy. For a fixed 1,024 workers, select `1,024 workers`. Auto uses logical CPUs for Bit-Exact and logical CPUs squared for binomial methods, capped at 4,096.
-3. Select Bit-Exact or Binomial. The live graph starts on in all modes. Clear it to skip graph collection.
-4. Optionally enable output file saving.
-5. Click `Start`.
-6. Check Avg and Live in `cf/ms` above the plot. The log also reports samples per second. Binomial speeds express equivalent flips. Standard deviations show two decimal places.
-7. Click `Stop` if you want to end the run early.
-8. Use `Load data...` to inspect a saved deviation file later.
-
-## Notes
-
-- Coinflip is intended for statistical deviation experiments, performance testing, and comparison of sampling methods.
-- The main window follows Windows DPI/display scaling, applies a fixed 9/8 UI boost, and opens directly maximized to the current monitor work area.
-- Main-window layout changes use stable child-window clipping, and custom canvases use off-screen buffers to reduce flicker.
-- The program does not add startup entries and does not run in the background as a tray application.
-- Coinflip does not transfer information to networked systems unless specifically requested by the user or the person operating it.
+Your results stay on your computer. Save any log you want to keep before closing.

@@ -1,5 +1,30 @@
 # Coinflip CPU and worker checks
 
+## V1.19 on 25 December 2026
+
+### Automatic workers
+
+Windows 11 x64, Ryzen AI 9 HX 370 with 24 logical CPUs, PureBasic 6.50 x64. Buffered RandomData now uses ten workers per logical CPU in Automatic. The default stays at one per logical CPU for xoshiro256++ and the squared count for all binomial methods. All policies are capped at 4,096. A manual selection survives sampler changes.
+
+The following RandomData runs used 48,000,000 samples, 350,757 flips per sample, 10,000 samples per block, AVX-512 VPOPCNTQ and file output off. Holding the sample count constant required 200 blocks per worker at 24 workers and 20 at 240.
+
+| Build and run | Workers | Graph | Time (ms) | cf/ms |
+| --- | ---: | --- | ---: | ---: |
+| V1.18 original desktop log | 24 | On | 74,730 | 225,296,302 |
+| V1.18 worker test | 240 | On | 40,270 | 418,085,954 |
+| V1.19 desktop preview | 240 | On | 39,976 | 421,165,652 |
+| V1.19 worker test | 240 | On | 40,552 | 415,180,752 |
+| V1.19 worker test | 240 | Off | 41,262 | 408,039,208 |
+
+The V1.19 graph-on worker test delivered 84% more flips per millisecond than the original 24-worker log. V1.18 already reached similar speeds with 240 workers selected explicitly. This is a change to the default worker count. RandomData draws fresh bits each run, and these individual times do not establish a difference between graph settings. Other processors may have different optimal counts.
+
+### Checks
+
+- `python -B tests/cpu_paths.py --buffered --output build/paths.csv` checked the worker counts, histogram totals and maximum. All five seeded xoshiro256++ kernels produced identical histograms and maxima. The buffered graph-on run gave a mean absolute deviation of 236 heads.
+- `python -B tests/regression.py` checked all five View scales, all automatic and manual policies, Reset, file sizes, thresholds and exact saved samples.
+- `python -B tests/rates.py` checked 87 live header readings and ten periodic log entries. Four seeded BTPE comparisons matched V1.16 with the graph on and off.
+- The standard seeded xoshiro256++, BTPE, BTRD and CPython checks were within 1.25 standard errors of the binomial targets. CLT remains approximate and produced 4,406 samples at or above four sigma, compared with about 7,348 expected among 115,200,000 samples.
+
 ## V1.17 on 24 December 2026
 
 ### BTPE graph processing

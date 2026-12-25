@@ -52,7 +52,7 @@ def audit(trace, log, graph):
                 live = recent if live is None else 0.8 * live + 0.2 * recent
                 previous_n, previous_ms = n, ms
             if ms >= next_log:
-                periodic.append((average, live))
+                periodic.append((average, live, n))
                 next_log = (int(ms / 1000) + 1) * 1000
         elif line.startswith("HEADER "):
             rates = re.findall(r"([\d,]+) cf/ms", line)
@@ -69,11 +69,16 @@ def audit(trace, log, graph):
     check_rate(re.search(r"Rate: ([\d,]+) samples/s", log)[1], n * 1000 / ms)
     logged = re.findall(r"avg ([\d,]+) cf/ms \| live ([\d,]+) cf/ms", log)
     assert len(logged) == len(periodic), log
-    for (a, b), (avg, recent) in zip(logged, periodic):
+    details = re.findall(r"So far \| ([\d,]+) samples \| max ([\d,]+) heads \| (\d+\.\d{2})σ", log)
+    assert len(details) == len(periodic), log
+    for (a, b), (avg, recent, count), (reported, peak, sigma) in zip(logged, periodic, details):
+        assert int(reported.replace(",", "")) == count
+        assert abs((int(peak.replace(",", "")) + 0.5) / (350757**0.5 / 2) - float(sigma)) <= 0.00501
         check_rate(a, avg)
         check_rate(b, recent)
     assert log.count("Absolute deviation: mean ") == graph
     assert re.search(r"\d+\.\d{2}σ", log) and "1 sigma = 296.12 heads" in log
+    assert "Maximum percentile" in log and "Threshold 300 or more" in log
     if graph:
         assert re.search(r"SD \d+\.\d{2} \| at or above 300 heads: [\d,]+ samples", log)
     print(f"{live_headers} live headers and {len(logged)} progress entries matched, final {last_rate} cf/ms")
@@ -83,7 +88,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         app = build(instrument(), folder, "rates")
-        for mode, graph, blocks in [(1, 1, 100), (1, 0, 100), (0, 1, 100), (2, 1, 8)]:
+        for mode, graph, blocks in [(1, 1, 100), (1, 0, 100), (0, 1, 100), (2, 1, 2)]:
             print(["Bit-Exact", "BTPE", "Buffered"][mode], "graph", graph, flush=True)
             trace = execute(app, mode, 5, graph, blocks, timeout=180)
             audit(trace, (folder / "audit.txt").read_text(encoding="utf-8"), graph)
