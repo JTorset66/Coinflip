@@ -1,91 +1,21 @@
-# SignPath Foundation Application Draft
+# SignPath Foundation application draft
 
-Information for applying for a free SignPath.io subscription through SignPath Foundation.
+**Coinflip** (`coinflip`) · Windows x64 · MIT · John Torset
 
-## Project summary
+Coinflip is a PureBasic desktop program for simulating fair flips, comparing heads counts with halfway and measuring throughput. It offers bit-level and binomial methods, live graphs and optional sample files.
 
-- Project name: Coinflip
-- Project handle: coinflip
-- Repository: <https://github.com/JTorset66/Coinflip>
-- Latest public release: <https://github.com/JTorset66/Coinflip/releases/tag/v1.12.2605.14177>
-- License: MIT
-- Maintainer: John Torset
-- Primary platform: Windows x64
-- Project description: PureBasic desktop application for high-volume fair-coin simulation, deviation analysis, live plotting, and optional raw deviation output
+## Why sign
 
-## Program fit
+Users download a Windows executable and installer. Trusted signing would let them check the publisher and detect changes to the binaries. The project is newly public and has limited external reputation.
 
-- The repository is public.
-- The project source uses the OSI-approved MIT License.
-- The published release artifacts are built from the repository source.
-- The repository includes a public code signing policy and privacy statement.
-- The application icon credit and Apache License 2.0 attribution are documented in `THIRD_PARTY_NOTICES.md`.
-- The installer includes readable `.txt` copies of the user README, user manual, MIT license, and third-party notices.
-- The application does not include network telemetry or data transfer unless explicitly requested by the user or operator.
-- The project is a user-facing Windows desktop application where trusted code signing materially improves install and run experience.
+## Evidence
 
-## Public links
+- [Public source](https://github.com/JTorset66/Coinflip) and [published release with binaries and checksums](https://github.com/JTorset66/Coinflip/releases/tag/v1.12.2605.14177).
+- [Signing and privacy policy](https://github.com/JTorset66/Coinflip/blob/main/CODE_SIGNING_POLICY.md) and [release checklist](https://github.com/JTorset66/Coinflip/blob/main/RELEASE_CHECKLIST.md). John Torset commits, reviews and approves signing.
+- The application uses the MIT licence. No commercial dual licensing or proprietary maintainer components. See [notices](THIRD_PARTY_NOTICES.md) for the Apache 2.0 icon, public-domain generators and CC BY 4.0 paper.
+- No telemetry or platform security bypasses. Network transfers require an explicit user or operator request.
+- Setup offers the README, manual, licence and notices as readable text before installation. It creates a desktop shortcut and no Start Menu entry.
 
-- Repository home: <https://github.com/JTorset66/Coinflip>
-- Release page: <https://github.com/JTorset66/Coinflip/releases/tag/v1.12.2605.14177>
-- Code signing policy: <https://github.com/JTorset66/Coinflip/blob/main/CODE_SIGNING_POLICY.md>
-- Release checklist: <https://github.com/JTorset66/Coinflip/blob/main/RELEASE_CHECKLIST.md>
+## Build and status
 
-## Expected release artifacts
-
-- `Coinflip_V1.12.YYMM.minute-of-month.exe`
-- `Coinflip_V1.12.YYMM.minute-of-month_Setup.exe`
-- SHA-256 checksum files for published executables
-
-## Compliance notes against SignPath Foundation terms
-
-### License and source availability
-
-- All repository content intended for release is open source under the MIT License, with the bundled Noto Emoji icon documented separately under Apache License 2.0.
-- There is no commercial dual-licensing statement in the repository.
-- The project does not intentionally bundle proprietary maintainer-owned components.
-- The bundled application icon is from Google Noto Emoji and is documented as Apache License 2.0.
-
-### Released and documented
-
-- Release `v1.12.2605.14177` is publicly released on GitHub with binaries and checksum files.
-- The repository README describes the project, build requirements, installer behavior, runtime notes, and usage.
-- `INSTALLER_README.md` is converted to installed `README.txt`, and `USER_MANUAL.txt` is bundled as the full operating manual.
-- The repository includes third-party icon attribution and Apache License 2.0 details.
-
-### Privacy and user safety
-
-- Privacy statement: "Coinflip does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it."
-- The project is not a hacking tool and does not include features intended to bypass platform security controls.
-
-### Roles and approvals
-
-- Committer and reviewer: John Torset
-- Release signing approver: John Torset
-
-### Build and signing readiness
-
-- The repository includes a self-hosted Windows GitHub Actions workflow for executable and installer release builds.
-- The release process is documented in `RELEASE_CHECKLIST.md`.
-- The installer creates a desktop shortcut, does not create Start Menu shortcuts, and includes buttons for reading the bundled README, user manual, license, and third-party notices before installation.
-- The repository includes a code signing policy that uses the required SignPath Foundation wording.
-
-## Honest caveats to mention if asked
-
-- The project is newly public and has limited external reputation.
-- Current release binaries are unsigned because SignPath onboarding is not yet complete.
-- The self-hosted Windows build workflow is present in the repository, but actual SignPath integration still depends on onboarding and runner setup.
-
-## Suggested form/email answers
-
-### Short project description
-
-Coinflip is a Windows x64 PureBasic desktop application for high-volume fair-coin simulation and deviation analysis. It supports exact bit-level simulation, multiple binomial sampling paths, multithreaded execution, live plotting, optional raw deviation output for later analysis, and a Windows installer with bundled user documentation.
-
-### Why code signing is needed
-
-Coinflip is distributed as a Windows desktop executable and installer. Trusted code signing would help users verify that published binaries come from the public repository and would reduce Windows trust friction for open-source releases.
-
-### SignPath fit
-
-The project is fully open source, publicly released, documented, and already includes a public code signing policy, privacy statement, release checklist, and source-controlled release workflow. The project is intended to distribute Windows binaries directly to end users, making repository-to-binary verification especially valuable.
+The self-hosted Windows workflow builds `Coinflip_V<version>.exe`, `Coinflip_V<version>_Setup.exe` and SHA-256 files from repository source. The referenced release was unsigned. SignPath approval, runner setup and integration are pending. Check the release and signing status before submitting.

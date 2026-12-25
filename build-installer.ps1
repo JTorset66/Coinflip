@@ -144,7 +144,7 @@ function Remove-StaleInstallerArtifacts {
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Sync-InnoAppVersion {
-    $sourcePath = Join-Path $repoRoot "Coinflip_V1.21.pb"
+    $sourcePath = Join-Path $repoRoot "Coinflip_V1.24.pb"
     $installerPath = Join-Path $repoRoot "coinflip.iss"
     $sourceText = Get-Content -LiteralPath $sourcePath -Raw
 

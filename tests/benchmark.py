@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = ROOT / "Coinflip_V1.21.pb"
+CURRENT = ROOT / "Coinflip_V1.24.pb"
 METHODS = ["BTPE", "BTRD", "CLT", "CPython", "Bit"]
 
 

@@ -25,8 +25,17 @@ If testMode = #MODE_BINOMIAL
 ElseIf testMode = #MODE_BUFFERED
   expectedWorkers = ClampQ(expectedWorkers * 10, 1, #POOL_MAX_THREADS)
 EndIf
-SetGadgetState(#G_SamplerMode, testMode)
+CompilerIf Defined(SelectedSampler, #PB_Procedure)
+SetGadgetState(#G_SamplerMode, Bool(testMode = #MODE_BINOMIAL))
 HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)
+If testMode <> #MODE_BINOMIAL
+  SetGadgetState(#G_BinomMethod, Bool(testMode = #MODE_BUFFERED))
+  HandleConfigurationComboChange(#G_BinomMethod, #PB_EventType_Change)
+EndIf
+CompilerElse
+  SetGadgetState(#G_SamplerMode, testMode)
+  HandleConfigurationComboChange(#G_SamplerMode, #PB_EventType_Change)
+CompilerEndIf
 If workerThreadCount <> expectedWorkers : End 2 : EndIf
 SetGadgetState(#G_ForceKernel, testKernel)
 SetGadgetState(#G_LiveGraph, testGraph)

@@ -1,7 +1,7 @@
 #define AppName "Coinflip"
-#define AppVersion "1.21.2612.35413"
-#define AppExeName "Coinflip_V1.21.2612.35413.exe"
-#define AppSetupName "Coinflip_V1.21.2612.35413_Setup.exe"
+#define AppVersion "1.24.2612.35561"
+#define AppExeName "Coinflip_V1.24.2612.35561.exe"
+#define AppSetupName "Coinflip_V1.24.2612.35561_Setup.exe"
 #define AppPublisher "John Torset"
 #define AppURL "https://github.com/JTorset66/Coinflip"
 #define AppIconName "Noto_Emoji_Coin.ico"
@@ -21,7 +21,7 @@ AppVerName={#AppName} {#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 OutputDir=build
-OutputBaseFilename=Coinflip_V1.21.2612.35413_Setup
+OutputBaseFilename=Coinflip_V1.24.2612.35561_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

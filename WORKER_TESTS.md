@@ -2,15 +2,15 @@
 
 **24 December 2026** - Windows 11 x64 - AMD Ryzen AI 9 HX 370 - 24 logical processors - PureBasic 6.50 x64
 
-## Choosing a thread count
+## Worker choice in V1.14
 
-Use the 1,024-worker preset for a starting point. With the graph off, it took 0.492 seconds for 115.2 million samples, compared with 1.590 seconds in V1.13. This is 3.23 times the previous throughput. Disabling the graph in V1.14 reduced the median run time by 31.0% at this setting. Preparation time rose with worker count. The best count depends on the machine and workload.
+At 1,024 workers and 115.2 million samples, graph-off time fell from 1.590 s to 0.492 s, **3.23× throughput**. Disabling the graph saved 31.0% in V1.14. More workers took longer to prepare. The best setting depends on hardware and workload.
 
-The worker comparison used 350,757 flips per sample, BTPE, a local batch size of 512, a threshold of 2,658 and file output disabled. On and off refer to the Live graph setting. V1.14 places each worker's random generator state, cached value and flag 128 bytes apart in their respective arrays. The 1,024-worker tests used the new preset in V1.14 and custom entry in V1.13. The other counts used custom entry in both versions. The CPU-squared default is unchanged.
+BTPE, 350,757 flips/sample, batch 512, threshold 2,658, output off. On/off refers to Live graph. V1.14 spaced generator states, caches and flags 128 bytes apart. Only V1.14 used the 1,024 preset. Other tests used Custom. Automatic remained L².
 
 ## Equal work - 115.2 million samples per run
 
-Each block held 9,375 samples. Workers completed 12, 6 or 3 blocks each at 1,024, 2,048 or 4,096 workers respectively. This holds the total workload constant. Each cell shows the median of four runs. The four settings were tested in a balanced order with a fresh seed for each round.
+9,375 samples/block × 12, 6 or 3 blocks/worker at 1,024, 2,048 or 4,096 workers. Four balanced rounds with fresh seeds. Tables show medians and ranges.
 
 ### Worker execution time in seconds
 
@@ -38,7 +38,7 @@ Each block held 9,375 samples. Workers completed 12, 6 or 3 blocks each at 1,024
 
 ### First run in a fresh process
 
-Preparation starts at the call to StartSimulation and ends at worker release. It includes pool creation, initialization and waiting for every worker to become ready. The pool can be reused when the worker count stays unchanged. Preparation is the median across all 16 equal-work runs at that worker count. The last four columns are medians of elapsed seconds from StartSimulation through finalization including preparation. They exclude application launch and shutdown.
+Preparation includes pool creation, initialization and readiness (median of 16 runs per count). The last four columns cover StartSimulation through finalization in seconds, excluding launch and shutdown. Later runs can reuse the pool.
 
 | Workers | Preparation (s) | V1.13 on | V1.13 off | V1.14 on | V1.14 off |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -48,7 +48,7 @@ Preparation starts at the call to StartSimulation and ends at worker release. It
 
 ## Standard inputs per worker - 10,000 samples x 20 blocks
 
-Each cell below shows the median of three trials with independent seed inputs. The total sample count doubles when the worker count doubles. Compare throughput across rows. The longer run times include more work.
+Three independent seeds per setting. Doubling workers doubles the samples. Compare throughput across rows.
 
 ### Worker execution time in seconds
 
@@ -76,16 +76,16 @@ Each cell below shows the median of three trials with independent seed inputs. T
 
 ## Checks and scope
 
-- All 84 runs reached the requested worker count, sample total and 100% completion. The test checked the actual pool size and number of finished workers. Graph-on runs collected every sample. Graph-off runs left the plot count unchanged.
-- Within all 21 sets of four trials at matching worker counts, workload and seed, the maximum deviation and final random generator states, cached values and flags matched. The graph-on means agreed within 0.000001 heads. Different worker counts distribute samples across different random streams.
-- The benchmark used instrumented hidden-window builds of V1.13.2612.34375 and V1.14.2612.34407. Worker times use the program's high-resolution timer from release of the workers to the last worker finishing. Results apply to this computer. Small differences with overlapping ranges may be ordinary variation.
-- The results also matched the previous experimental runs for the same worker count, workload and seed. These tests compare output and state. They do not prove the independence of random streams.
-- The regression suite checked 128-byte spacing, the four policy choices, custom input locking, small sample sizes, cache switching, stopped runs, loading and saving data, and 2,640 bit-count comparisons across five CPU paths.
-- With file saving enabled, a separate test reused a 1,024-worker pool for eight simulations per version. Each file held 1,050,624 deviations. For each of the four binomial methods, all four saved frequency distributions matched exactly across versions and graph settings. Worker batch order can differ across runs.
+- All 84 runs reached the requested pool size, finished worker count, sample total and 100%. Graph on collected every sample. Graph off preserved the prior plot.
+- In 21 matched sets of four, maxima, generator states, cached values and flags matched. Graph means agreed within 0.000001 heads. Changing worker count redistributes streams.
+- Hidden V1.13.2612.34375 and V1.14.2612.34407 builds timed worker release to last finish. Overlapping ranges may reflect ordinary variation on this PC.
+- Earlier matching trials agreed. This cannot establish stream independence.
+- Regression covered 128-byte spacing, four policies, input locking, small samples, cache changes, stopping, file I/O and 2,640 counts on five CPU paths.
+- Eight saved runs per version reused 1,024 workers. All four distributions per binomial method matched across versions and graph choices (1,050,624 distances per file, ignoring order).
 
 ## Accuracy with default settings
 
-An additional 12 V1.14 runs used the default 576 workers on this computer, 10,000 samples per block, 20 blocks per worker, 350,757 flips per sample and the graph on. Each row combines three seeds and 345.6 million samples. D is the absolute difference between heads and 175,378.5. The tail columns count deviations at least three or four standard deviations from that midpoint.
+12 graph-on runs at 576 workers × 20 blocks × 10,000 samples, 350,757 flips each. Each row combines three seeds and 345.6 million samples. D = |heads − 175,378.5|. Tails include 3σ and 4σ.
 
 | Method | Median seconds | Mean D | Mean D squared | At least 3 sigma per million | At least 4 sigma per million |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -95,16 +95,16 @@ An additional 12 V1.14 runs used the default 576 workers on this computer, 10,00
 | BTRD | 0.868 | 236.2728 | 87,690.72 | 2,710.21 | 63.16 |
 | CLT | 2.636 | 236.7652 | 87,688.38 | 2,374.00 | 37.56 |
 
-The three exact binomial methods passed the six-standard-error checks in the accuracy script. CLT is an approximation and continues to undercount extreme events. Prefer BTPE when studying those events.
+All exact methods passed the six-standard-error check. CLT at K = 24 undercounted rare events. Prefer BTPE for those.
 
 ## Reproduce the checks
 
-Use a disposable copy with Python 3.10 or newer and PureBasic 6.50 x64 on PATH. Use fresh CSV filenames on each run. The scripts compile test executables in temporary folders. The worker comparison can also run one workload at a time with `--workload equal` or `--workload standard`.
+Use Python 3.10+, PureBasic 6.50 x64 on PATH and new CSV names in a local copy. Workers accepts `--workload equal` or `--workload standard`. Regression and saved output checks include current code.
 
 ```powershell
 python -B tests/regression.py
 python -B tests/compare_output.py
 python -B tests/workers.py --output build/workers.csv
-python -B tests/benchmark.py --output build/standard.csv
+python -B tests/benchmark.py --source Coinflip_V1.14.pb --output build/standard.csv
 python -B tests/accuracy.py build/standard.csv
 ```

@@ -23,6 +23,8 @@ SetGadgetText(#G_Runs, "2")
 SetGadgetText(#G_Instances, "513")
 SetGadgetState(#G_SaveToFile, 1)
 SetGadgetText(#G_BufferMiB, "1")
+; Match V1.13 explicitly. The current CLT default is checked separately.
+SetGadgetText(#G_BinomK, "24")
 Define checkMethod.i, checkGraph.i, checkPath.s, initialWorker.i
 For checkMethod = 0 To 3
   SetGadgetState(#G_BinomMethod, checkMethod)

@@ -1,89 +1,58 @@
 # Coinflip
 
-Coinflip runs on Windows x64. It simulates fair coin tosses and shows how far the number of heads lands from halfway.
+Windows x64 · PureBasic 6.50 · [MIT](LICENSE) · John Torset
 
-## How Coinflip started
+I started with one question after reading the [350,757 flips study](Bartos-2025-350757-flips.pdf). How often would independent fair flips give a result that far from halfway in one sample?
 
-I read a paper about 350,757 coin flips and wondered how often a fair coin could give a result that far from halfway in one try. I started with that question. Now I can repeat the test as many times as I like and compare different ways of running it.
+The researchers counted **175,421 heads** and **178,079 landings on the starting side**. The two counts overlap. Their difference, 2,658, is Coinflip’s original threshold. The distances from halfway are **42.5** and **2,700.5**. Enter 42 or 2,700 to examine them separately. The study found that the starting side tended to repeat, with variation by person. With random starting sides the authors found no evidence of an overall preference for heads or tails.
 
-The researchers counted 175,421 heads. They also counted 178,079 tosses where the starting side came up again. If a coin starts tails up and lands tails up, that counts towards the second total only.
+Coinflip simulates independent 50/50 trials. It measures the absolute distance from halfway in either direction. A probability under this model cannot establish that a coin is fair. See the [manual](USER_MANUAL.txt) for the study, calculations and a worked example.
 
-The authors found a tendency for the starting side to come up again. The size of that effect varied from person to person. When the starting side was chosen at random, the authors found no evidence of an overall preference for heads or tails. Both findings can hold at the same time.
+## Run
 
-Both counts come from the same tosses. They overlap. A toss that starts and ends heads up counts in both. The difference of 2,658 is neither count's distance from halfway. Using 2,658 in Coinflip asks about a distance from halfway of that size. It does not calculate the chance of the difference between the two study counts.
+Press **Start** for the standard run. For one sample, set **Total coin flips** and **Flips per sample** to 350,757. Enter a total or use ÷10 and ×10. Only complete samples count. An edited target stays fixed when workers change. **Duration** accepts seconds through calendar years. **Stop at date and time** starts now and uses the local clock. Click **Basic** for samples per block, blocks per worker and batch size. **Advanced** returns to the planner. **Stop** keeps finished samples.
 
-The manual shows how to check each distance separately. The model assumes independent tosses and a 50/50 chance each time. It tells you how often you might see a result that far from halfway under those assumptions. It cannot tell you the probability that a particular coin is fair.
+Choose a **Sampler**, then a **Method**. The table assumes 24 logical processors, 20 blocks per worker and 10,000 samples per block.
 
-Open Help > 350,757 flips study (PDF) for the published paper. It works offline. The user manual explains the results, including why one unusual sample is easier to find when you have billions of tries.
+| Sampler | Method | Automatic workers | Samples |
+| --- | --- | ---: | ---: |
+| Binomial | BTPE exact (default), BTRD exact, CPython exact, CLT approximation | L² = 576 | 115,200,000 |
+| Bit-Exact | xoshiro256++ | L = 24 | 4,800,000 |
+| Bit-Exact | Buffered RandomData | 10L = 240 | 48,000,000 |
 
-## What It Does
+L is the logical processor count. Manual policies (L, L², 1,024 or Custom) persist across method changes. All are capped at 4,096. **Reset** restores automatic workers, methods and seeding. Each family remembers its method and Live graph choice until Reset or exit.
 
-For each sample:
+Binomial draws a heads count. Bit-Exact counts bits. The seeded generator advances eight streams per worker with identical final masks across SWAR, POPCNT, AVX with SSSE3, AVX2 and AVX-512 VPOPCNTQ. Auto checks CPU and OS support. The x64 source uses inline assembly and separates worker generator state by 128 bytes. **Run > Simulation seed** repeats fixed workloads with the same method, K and worker count. Buffered RandomData always uses fresh bits. File batch order and timed totals may vary.
 
-- `1 bit = 1 coin flip`
-- `1 = heads`, `0 = tails`
-- Coinflip computes the absolute deviation from the expected number of heads
+### CLT accuracy
 
-The default workload is **350,757 flips per sample**, and the value can be changed in the GUI.
+K is the number of uniform draws per sample. Its unrounded limit is √(3K) standard deviations. With 350,757 flips the old K = 24 cannot reach 2,658 heads. **K = 28,000** is the first step of 1,000 with estimated relative error under 1% for that particular two-sided probability. This is a numerical estimate for continuous uniforms and nearest-head rounding. It does not guarantee accuracy elsewhere. BTPE exact is faster here and preferable for rare events. [Numerical check](tests/clt_tail.py) · [Timing test](tests/clt_speed.py)
 
-## Features
+## Display and results
 
-- Windows x64 PureBasic GUI
-- Multithreaded worker model with 128-byte spacing between adjacent workers in each random generator array
-- Automatic workers by sampler, with explicit logical CPU, squared, custom and 1,024-worker choices
-- Bit-Exact with xoshiro256++ generation and counting in the same loop, plus the buffered RandomData option
-- Binomial mode: sample heads from `Binomial(n, 0.5)` and compute the same deviation metric
-- Multiple binomial engines:
-  - BTPE exact
-  - BTRD exact
-  - CLT K approximation
-  - CPython-style exact path
-- Automatic or forced CPU kernel selection for bit-exact mode
-- Optional buffered output to exact `.cfdata` or legacy `.data` files
-- Live bell-curve plot with threshold markers
-- Loading of saved deviation files back into the plot view
-- Run Log save/load/copy tools with separate persistent append setting
-- Analyse window for visible-log summaries, model comparison, speed/fit checks, and graph selected/not-selected comparisons
-- Analysis save/copy tools with a separate persistent append setting
-- Help menu entries that open the installed user manual, README, license, and third-party notices as readable `.txt` files
-- Hover over Maximize or Restore for Windows 11 Snap Layouts. Click the button to switch between the two window sizes.
-- Open **Theme** (Alt+T) to choose Teal, Sky blue, Sage, Lavender, Rose or Peach. Coinflip remembers the colour you choose.
-- The title, menu strip, controls and graph follow the active monitor's DPI and your View setting.
-- Fit to window uses the available height and width. Turn it off to keep your chosen zoom when resizing.
-- The final log compares one sample with the whole run and shows the expected maximum, middle 90%, threshold chance and average wait. Stopped runs use the completed sample count.
-- The full sample and flip totals keep all 64-bit digits. Progress entries include samples completed, the biggest distance so far and its sigma value.
-- Numeric input boxes update when the user presses Enter or leaves the field
-- Stable child-window clipping, redraw-batched control state changes, buffered helper text fields, buffered live-status/progress/plot canvases, and redraw-suppressed log appends to reduce flicker
-- High-contrast progress percentage text drawn in white with a black outline
-- Compact run log entries that keep planned setup separate from final results, with `cf/ms` speed text and named total-cf summaries
+- **View** follows monitor DPI. Fit adapts to the window. Turn it off for fixed zoom. Hover over Maximize or Restore for Windows 11 Snap. **Theme** (Alt+T) offers six colours. Press Enter or leave a number field to commit it.
+- The app draws the next panel, progress, text or graph image offscreen. During resizing it can reuse the last graph. Worker priority leaves the window and stop clock time to respond. A busy histogram merge defers the live graph refresh. Large CLT runs publish at most one million uniform draws per batch.
+- **Live graph** starts on. The previous plot and statistics fade until the first new batch arrives. With it off, the labelled previous plot stays visible. The curve is a fitted reference. Change the threshold after a run to recount. The log compares one sample and the completed run, including the middle 90% of maxima and mean waiting time.
+- **Analyse** snapshots the visible log. Press it again to refresh the open report. It shows the latest complete result, method speeds, matched graph comparisons and recent runs. Tests, failures and unfinished runs are excluded. Log and analysis have separate Copy, Save and Append controls.
+- Counts and rates are whole numbers. The log preserves full totals even above 64 bits. Short counts use up to three digits from thousand (10³) to vigintillion (10⁶³). For example, 16,836,336,000,000 becomes 17 trillion. SD and σ use two decimals. Small percentages include ppm.
+- Average and live rates share one worker snapshot. Live rates smooth readings after 500 ms. The log includes samples/s. Binomial cf/ms is equivalent flips per millisecond.
 
-## Named Number Scale
+### Time estimates
 
-The derived-values panel and run log keep the full counts and provide a shorter whole-number summary. The summary uses the smallest unit that keeps the rounded number within three digits. For example, `1,683,633,600,000` becomes `2 trillion` and `16,836,336,000,000` becomes `17 trillion`. The log shows the full `cf/ms` and applies the same rule to the speed summary.
+**Test speed** measures two seconds with the chosen graph setting and file output off. Matching standard graph-on BTPE and xoshiro256++ settings on a Ryzen AI 9 HX 370 start with measured corrections. Other setups learn locally. The clock determines when a timed run ends.
 
-| Power of 10 | Zeros | Name |
-| ----------: | ----: | ---- |
-| `10^3` | 3 | thousand |
-| `10^6` | 6 | million |
-| `10^9` | 9 | billion |
-| `10^12` | 12 | trillion |
-| `10^15` | 15 | quadrillion |
-| `10^18` | 18 | quintillion |
-| `10^21` | 21 | sextillion |
-| `10^24` | 24 | septillion |
-| `10^27` | 27 | octillion |
-| `10^30` | 30 | nonillion |
-| `10^33` | 33 | decillion |
-| `10^36` | 36 | undecillion |
-| `10^39` | 39 | duodecillion |
-| `10^42` | 42 | tredecillion |
-| `10^45` | 45 | quattuordecillion |
-| `10^48` | 48 | quindecillion |
-| `10^51` | 51 | sexdecillion |
-| `10^54` | 54 | septendecillion |
-| `10^57` | 57 | octodecillion |
-| `10^60` | 60 | novemdecillion |
-| `10^63` | 63 | vigintillion |
+Successful runs of at least 30 seconds, including manual stops, update the average. Each contributes up to five minutes of weight against up to ten minutes of history. The first matching long run started within ten minutes of a test also updates the correction if the sustained/test ratio is 0.5–1.5.
+
+Up to 128 profiles in `%LOCALAPPDATA%\Coinflip\speed-v1.tsv` hold CPU and workload settings, aggregate rates, timestamps and weights. Saved runs use an output-folder fingerprint. Seeds and samples stay out of this file. Close Coinflip and remove the file to clear estimates.
+
+### Output
+
+Save sample data suggests an unused name in Documents. Check the size before starting. Loading data leaves the next output path unchanged. Coinflip confirms replacement and checks a temporary file before renaming it. On rename failure see the log for the recovery path.
+
+| Little-endian file | Content |
+| --- | --- |
+| `.cfdata` | ASCII CFDATA1, a zero byte, eight-byte flip count, then four bytes per sample holding twice the absolute distance. Keeps the half step for odd totals. |
+| `.data` | Legacy unsigned two-byte distances from the floored midpoint. No header. Capped at 65,535. Reloaded statistics may differ. |
 
 ## The study and the calculations
 
@@ -96,15 +65,23 @@ The derived-values panel and run log keep the full counts and provide a shorter 
 
 The [manual](USER_MANUAL.txt) walks through a stopped run, from a single sample to the chance of a hit in the whole run. The paper has its own [CC BY 4.0 licence and credits](THIRD_PARTY_NOTICES.md).
 
-## Verification
+## Build and test
 
-Run `python -B tests/interpretation.py` to check the probabilities and layout at small, high-DPI and ultrawide screen sizes.
-
-See the [V1.19 worker results and earlier graph and CPU checks](CPU_PATHS.md), the [V1.14 performance and accuracy checks](WORKER_TESTS.md) and the [earlier V1.13 results](BENCHMARKS.md).
-
-Run from the project folder on Windows with Python 3.10 or later and the PureBasic x64 compiler on PATH. The tests use temporary builds. The accuracy benchmark uses the standard workload and automatic workers. It explicitly enables graph collection for all methods so it can check their histograms. Choose a fresh CSV filename for each invocation.
+Use a local build copy on Windows x64. Put PureBasic 6.50 x64 on PATH. Use the thread-safe runtime, optimization, DPI awareness and no debugger. Setup requires Inno Setup 6. Tests use Python 3.10+ and temporary hidden builds.
 
 ```powershell
+.\build-purebasic.ps1
+.\build-installer.ps1
+# Optional signing with a Windows certificate. TimestampUrl is optional.
+.\build-installer.ps1 -CertificateThumbprint "<thumbprint>" -TimestampUrl "<URL>"
+
+python -B tests/redraw.py
+python -B tests/responsiveness.py --compare
+python -B tests/clt_tail.py
+python -B tests/clt_speed.py
+python -B tests/interpretation.py
+python -B tests/planner.py
+python -B tests/speed_history.py
 python -B tests/window.py
 python -B tests/regression.py
 python -B tests/streams.py
@@ -112,226 +89,18 @@ python -B tests/rates.py
 python -B tests/cpu_paths.py --repeats 3 --output build/cpu-results.csv
 python -B tests/compare_output.py
 python -B tests/workers.py --output build/workers.csv
-python -B tests/benchmark.py --baseline Coinflip_V1.13.pb --output build/speeds.csv
-python -B tests/benchmark.py --methods Bit --repeats 1 --output build/bits.csv
-python -B tests/accuracy.py build/speeds.csv build/bits.csv
+python -B tests/benchmark.py --methods BTPE BTRD CPython Bit --repeats 1 --output build/speeds.csv
+python -B tests/accuracy.py build/speeds.csv
 ```
 
-The rate test checks the actual header text and progress log against worker counts and high-resolution timestamps. It covers both graph settings in BTPE, plus seeded and buffered Bit-Exact.
+Use fresh CSV names. Accuracy checks compare mean distance, second moment and 3σ and 4σ frequencies. CLT is descriptive and much slower at K = 28,000. The paired output test fixes K at 24 for V1.13 compatibility. See [CPU paths](CPU_PATHS.md), [worker comparisons](WORKER_TESTS.md) and [V1.13 benchmarks](BENCHMARKS.md).
 
-The worker test compares V1.13 and V1.14 with the graph on and off at 1,024, 2,048 and 4,096 workers. V1.14 uses the preset for 1,024. The standard benchmark accepts an optional `--baseline` path to the V1.13 source. It times worker execution with a high-resolution clock and alternates version order. The accuracy check compares the mean absolute deviation, second moment and three- and four-sigma frequencies against binomial probabilities. The CLT comparison is descriptive because it is an approximation.
+## Setup and releases
 
-## CPU Paths
+Build scripts stamp `Coinflip_V1.24.pb` and `coinflip.iss` with 1.24.YYMM.minute-of-month. Under `build\`, the program ends in .exe and the installer in _Setup.exe. Use the full version for filenames and the v-prefixed tag.
 
-**Live graph** starts on for all modes. Each family remembers your choice until Reset or exit. With the graph off, the chart identifies the example, file or last graphed run still on screen. The curve is a fitted normal reference for absolute deviations. The statistics use the observed samples.
+Save before setup or removal. Setup closes running copies, installs in Program Files\Coinflip and creates a desktop shortcut. It offers the text guides before installation, an optional launch, and Repair or Uninstall from Windows Apps. Help opens the guides, licence, notices and offline paper. No startup, tray or Start Menu entries. Uninstall removes the installed files and shortcut.
 
-**Automatic by sampler** follows the current sampler. All four manual worker choices stay in effect across sampler changes. Reset restores Automatic. The worker limit is 4,096.
+The [Windows workflow](.github/workflows/release-self-hosted.yml) supports optional signing. A self-signed test certificate does not establish public trust. See [release checks](RELEASE_CHECKLIST.md), [signing policy](CODE_SIGNING_POLICY.md), [SignPath draft](SIGNPATH_APPLICATION.md), [V1.24 release notes](RELEASE_NOTES_v1.24.2612.35561.md) and [V1.12 release notes](RELEASE_NOTES_v1.12.2605.14177.md).
 
-These totals use 24 logical CPUs, 10,000 samples per block and 20 blocks per worker.
-
-| Sampler | Automatic rule | Workers | Samples |
-| --- | --- | ---: | ---: |
-| Bit-Exact (xoshiro256++) | One per logical CPU | 24 | 4,800,000 |
-| Bit-Exact (buffered RandomData) | Ten per logical CPU | 240 | 48,000,000 |
-| Binomial (all methods) | Logical CPU count squared | 576 | 115,200,000 |
-
-The Worker policy panel shows the new totals before you start. For a fixed-size speed comparison, adjust the blocks per worker to keep the total sample count constant.
-
-**Run > Simulation seed** sets a repeatable seed for xoshiro256++ and binomial runs. Type `auto` to resume fresh seeds. Keep the sampler, workload and worker count fixed to repeat a result. Saved batches can arrive in a different order. The older buffered generator always chooses fresh random data.
-
-The new Bit-Exact implementation assigns eight streams to each worker. Every CPU path advances all eight streams and applies the same final mask. Automatic kernel selection checks CPU features and operating system support before using the highest supported level.
-
-The available paths are
-
-- portable scalar popcount fallback
-- scalar POPCNT
-- AVX with SSSE3 or AVX2 popcount emulation
-- AVX-512 VPOPCNTQ when supported by both CPU and OS
-
-The source uses inline x86-64 assembly for CPU feature detection and optimized paths, so it is not intended for non-x86-64 targets.
-
-## Reading the rates
-
-The status line shows the full average and live rates in `cf/ms` from the same snapshot as the progress bar. The average covers the entire run. The live value smooths recent batches. Rates appear after 500 ms of worker time or when the run finishes. The log also gives samples per second. For Binomial, `cf/ms` expresses the equivalent number of flips represented by the head counts sampled.
-
-## Output Format
-
-Coinflip suggests an unused filename in Documents. Select `Save sample data` and choose the extension before starting. Loading data leaves the output path alone. The next run uses a fresh default name after a successful save.
-
-- **Exact `.cfdata`** is the default. It preserves half-head deviations for odd flip counts. At 350,757 flips, both 175,378 and 175,379 heads are 0.5 from the midpoint.
-- **Legacy `.data`** is compatible with earlier versions. It stores the absolute difference from the integer midpoint (rounded down), limited to 65,535. For odd counts or large deviations, reloading a legacy export can give different statistics from the live graph.
-
-Standard deviations and sigma multiples show two decimal places. Counts and rates display as whole numbers. The maximum deviation is floored after taking the absolute distance from the true midpoint. Calculations and exact files retain half-steps. Sub-percent deviations also show parts per million.
-
-Both formats are little-endian. Exact files start with ASCII `CFDATA1` followed by a zero byte and an eight-byte flip count. Each four-byte integer after that holds twice the absolute deviation. Divide by two for heads. Legacy files have no header and contain one unsigned two-byte integer per sample.
-
-Coinflip asks before replacing an existing file. It writes a temporary file in the destination directory and checks its size before replacement. Stopping keeps completed samples. A failed save leaves the destination intact. If the final rename fails, the log gives the recovery path.
-
-## Versioning
-
-The current source file is `Coinflip_V1.21.pb`, while build scripts stamp a full build version into metadata and generated artifact filenames:
-
-```text
-1.21.YYMM.minute-of-month
-```
-
-For example, a May 2026 build may produce artifacts such as `Coinflip_V1.21.2605.01042.exe` and `Coinflip_V1.21.2605.01042_Setup.exe`.
-
-## Build Requirements
-
-- Windows x64 target
-- PureBasic 6.50 x64
-- PureBasic Thread Safe runtime enabled
-- Inno Setup 6 for installer builds
-- Recommended: compile without the debugger for performance testing
-
-## Build Commands
-
-Build the app:
-
-```powershell
-.\build-purebasic.ps1
-```
-
-Output executable:
-
-```text
-build\Coinflip_V1.21.YYMM.minute-of-month.exe
-```
-
-Build the installer:
-
-```powershell
-.\build-installer.ps1
-```
-
-The installer build creates:
-
-```text
-build\Coinflip_V1.21.YYMM.minute-of-month_Setup.exe
-```
-
-To sign the EXE and installer with a code-signing certificate already installed in the Windows certificate store:
-
-```powershell
-.\build-installer.ps1 -CertificateThumbprint "<YOUR_CERT_THUMBPRINT>"
-```
-
-To add RFC 3161 timestamping:
-
-```powershell
-.\build-installer.ps1 -CertificateThumbprint "<YOUR_CERT_THUMBPRINT>" -TimestampUrl "<YOUR_TIMESTAMP_URL>"
-```
-
-## Installer Behavior
-
-The installer:
-
-- installs into `Program Files\Coinflip`
-- creates a desktop shortcut automatically
-- does not create Start Menu shortcuts
-- includes readable `.txt` copies of the README, user manual, license, and third-party notices
-- provides installer buttons to read those included files before installation in the user's chosen text editor
-- installs the published 350,757 flips paper and opens it from Help
-- provides Help menu entries for the installed user manual, README, license, and third-party notices
-- closes a running Coinflip process before install, repair, reinstall, or uninstall file operations
-- offers to launch Coinflip after installation
-- supports repair and uninstall from Windows Apps/Programs maintenance
-- does not add startup entries
-- does not use tray behavior
-- removes installed files and the desktop shortcut during uninstall
-
-## Smart App Control
-
-Windows Smart App Control requires an RSA-based code-signing certificate from a trusted provider, or Microsoft Trusted Signing. A self-signed or internal test certificate can produce a digital signature, but Smart App Control will not trust it.
-
-## Releases
-
-Tagged releases and release artifact filenames should use the full stamped version number, for example `v1.21.2605.01042`.
-
-Previous public release notes
-
-- [`RELEASE_NOTES_v1.12.2605.14177.md`](RELEASE_NOTES_v1.12.2605.14177.md)
-
-The repository includes a self-hosted GitHub Actions workflow at [`.github/workflows/release-self-hosted.yml`](.github/workflows/release-self-hosted.yml) for controlled Windows builds with PureBasic and Inno Setup installed. The workflow can optionally sign artifacts when a trusted certificate thumbprint is provided through repository secrets.
-
-Release steps are summarized in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md).
-
-## Code Signing Policy
-
-The code-signing and release-signing rules are documented in [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
-
-For SignPath Foundation onboarding preparation, see [`SIGNPATH_APPLICATION.md`](SIGNPATH_APPLICATION.md).
-
-## Privacy
-
-Coinflip does not transfer information to other networked systems unless specifically requested by the user or the person installing or operating it.
-
-## How To Use
-
-1. Run Coinflip.
-2. Choose the flips per sample, samples per block, blocks per worker, sampler and worker policy.
-3. If using binomial mode, choose the binomial method.
-4. Optionally enable file output.
-5. Start the run.
-6. Watch progress, throughput in `cf/ms`, total coin flips, sigma-scaled maxima, and the live plot. Coinflip opens maximized. Use **View > Fit to window** to scale the controls when you snap or resize the window. Turn it off to keep your selected zoom and use scrollbars in smaller windows.
-7. Load saved deviation files later for plot analysis if needed.
-
-## Repository Contents
-
-```text
-Coinflip_V1.21.pb
-Bartos-2025-350757-flips.pdf (CC BY 4.0)
-Coinflip_V1.20.pb (display scaling and statistical interpretation)
-Coinflip_V1.19.pb (previous layout and worker policy)
-Coinflip_V1.18.pb (previous worker defaults)
-Coinflip_V1.17.pb (graph processing changes)
-Coinflip_V1.16.pb (graph comparison baseline)
-Coinflip_V1.15.pb (previous Bit-Exact kernel)
-Coinflip_V1.14.pb (buffered comparison baseline)
-Coinflip_V1.13.pb (worker benchmark baseline)
-CPU_PATHS.md
-Coinflip_V1.12.pb (historical baseline)
-WORKER_TESTS.md
-BENCHMARKS.md
-tests/
-Coinflip.code-workspace
-coinflip.iss
-.github/workflows/release-self-hosted.yml
-build-purebasic.ps1
-build-installer.ps1
-installer-wizard-image.bmp
-installer-wizard-small.bmp
-Noto_Emoji_Coin.ico
-Noto_Emoji_Coin.png
-README.md
-INSTALLER_README.md
-USER_MANUAL.txt
-THIRD_PARTY_NOTICES.md
-CODE_SIGNING_POLICY.md
-RELEASE_CHECKLIST.md
-RELEASE_NOTES_v1.12.2605.14177.md
-SIGNPATH_APPLICATION.md
-LICENSE
-```
-
-## Intended Use
-
-Coinflip is intended for:
-
-- statistical deviation experiments
-- throughput and kernel benchmarking
-- large-run randomness studies at the deviation level
-- comparing exact bit simulation with direct binomial sampling
-
-## Third-Party Credits
-
-The Coinflip application icon uses the Noto Emoji coin image by Google, distributed under the Apache License 2.0. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for source and license details.
-
-## License
-
-Coinflip is licensed under the MIT License. See [LICENSE](LICENSE) for the full license text.
-
-## Author
-
-John Torset
+Coinflip runs locally. Network transfers require an explicit request by the user, installer or operator. Logs include system details. The Google Noto Emoji icon, generator credits and paper licences are in [third-party notices](THIRD_PARTY_NOTICES.md).

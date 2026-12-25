@@ -1,22 +1,14 @@
-# Third-Party Notices
+# Third-party notices
 
-The Coinflip application source code is licensed under the MIT License. Third-party material included with the project is listed below.
+Coinflip source uses the [MIT licence](LICENSE).
 
-## Statistical random generators
+## Public-domain generators
 
-The Bit-Exact implementation uses the public-domain algorithms [xoshiro256++ 1.0](https://prng.di.unimi.it/xoshiro256plusplus.c) by David Blackman and Sebastiano Vigna, including the jump constants, and [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna. Coinflip implements these algorithms in PureBasic and inline x64 assembly.
+PureBasic and inline x64 implementations of [xoshiro256++ 1.0](https://prng.di.unimi.it/xoshiro256plusplus.c), including jump constants, by David Blackman and Sebastiano Vigna, and [SplitMix64](https://prng.di.unimi.it/splitmix64.c) by Sebastiano Vigna.
 
-## Noto Emoji Coin Icon
+## Windows and installer icon
 
-- Asset: Noto Emoji coin, Unicode U+1FA99
-- Local files: `Noto_Emoji_Coin.png`, `Noto_Emoji_Coin.ico`
-- Source: <https://commons.wikimedia.org/wiki/File:Noto_Emoji_v2.034_1fa99.svg>
-- Upstream project: <https://github.com/googlefonts/noto-emoji>
-- Author: Google
-- License: Apache License 2.0
-- License text: <https://www.apache.org/licenses/LICENSE-2.0>
-
-The `.ico` file is a format conversion of the referenced Noto Emoji coin image for use as the Windows application and installer icon.
+Google [Noto Emoji](https://github.com/googlefonts/noto-emoji) [coin U+1FA99](https://commons.wikimedia.org/wiki/File:Noto_Emoji_v2.034_1fa99.svg), [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). `Noto_Emoji_Coin.ico` is a format conversion of `Noto_Emoji_Coin.png`.
 
 ## Paper included with Coinflip
 

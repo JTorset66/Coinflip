@@ -2,17 +2,17 @@
 
 **24 December 2026** · Windows 11 x64 · AMD Ryzen AI 9 HX 370 · PureBasic 6.50 x64
 
-Use **BTPE** for the standard workload. It had the shortest median time on this computer, and all four statistical checks agreed with a fair-coin model. Keep bit-exact mode for experiments that require individual random bits. Use an exact method when estimating rare events.
+BTPE was fastest and passed all four statistical checks. Use Bit-Exact for individual bits and an exact method for rare events.
 
 ## Workload
 
-Each run used 350,757 flips per sample, 10,000 instances per block and 20 blocks per worker. With 24 logical processors, the default CPU-squared policy started 576 workers. This gave **115,200,000 samples** per run, equivalent to **40,407,206,400,000 coin flips**. The binomial methods sample a heads count directly. Only bit-exact mode generates every bit.
+576 workers (24²) × 20 blocks × 10,000 samples = **115,200,000 samples**. Each represents 350,757 flips, giving **40,407,206,400,000 flips** per run. Binomial draws counts. Bit-Exact generates bits.
 
-Live graph collection was on, threshold 2,658, local batch 512, file output off and CLT K = 24. Each comparison changed only the sampler or method. Both versions were compiled with the same compiler, optimizer, thread safety and DPI settings. The test harness hid the window, added console reporting and used a high-resolution counter around the worker interval in both versions. Each trial ran in a fresh process. Timing began just before releasing the workers and ended when the last worker reported completion. Startup, worker creation and final UI refresh are excluded.
+Graph on, threshold 2,658, batch 512, file off, CLT K = 24. Identical optimized, thread-safe, DPI-aware builds. Each hidden process timed only worker release through last completion with a high-resolution counter.
 
 ## Elapsed time
 
-The baseline is V1.12.2605.14177 from revision `fc7191a`. The local V1.13 build is **1.13.2612.34375**. Times below are median seconds, with the full observed range in parentheses. Lower is faster.
+V1.12.2605.14177 (`fc7191a`) and local V1.13.2612.34375. Median seconds (observed range).
 
 | Method | Runs per version | V1.12 seconds | V1.13 seconds | V1.13 faster in |
 | --- | ---: | ---: | ---: | ---: |
@@ -22,11 +22,11 @@ The baseline is V1.12.2605.14177 from revision `fc7191a`. The local V1.13 build 
 | CLT, approximate | 3 | 4.907 (4.730–5.291) | 3.533 (3.495–3.548) | 3 of 3 |
 | Bit-exact, auto | 1 | 94.530 | 93.162 | 1 of 1 |
 
-Default median elapsed time decreased **34.9%**. V1.13 processed about **107.6 million samples per second**. The initial three pairs varied substantially, so nine more default pairs used fresh seeds. Both versions received the same sequence of per-worker seed inputs within each binomial pair. The harness alternated version order. Bit-exact trials used the normal random-bit source, so their inputs differed. These are measurements on one computer. CPU scheduling, power and other activity can change results. The single bit-exact pair cannot establish a sustained speed improvement.
+BTPE took **34.9% less time** at **107.6 million samples/s**. Variation in three pairs prompted nine more with fresh seeds. Version order alternated and binomial pairs shared worker seeds. One Bit-Exact pair with different inputs cannot establish a sustained gain. Scheduling, power and other activity affect timings.
 
 ## V1.13 accuracy
 
-Let H be the heads count and D = |H − 175,378.5|. The signed count has variance n/4 = 87,689.25. The second moment of D equals that variance. The tail columns count deviations at least three or four standard deviations from the expected heads count. The first qualifying half-head values are 888.5 and 1,184.5 respectively. These are separate from the graph's configured threshold.
+D = |heads − 175,378.5|. E[D²] = n/4 = 87,689.25. The 3σ and 4σ columns start at 888.5 and 1,184.5 heads, independently of the graph threshold.
 
 | Method | Mean D, heads | Mean D² | ≥3 sigma per million | ≥4 sigma per million |
 | --- | ---: | ---: | ---: | ---: |
@@ -37,23 +37,23 @@ Let H be the heads count and D = |H − 175,378.5|. The signed count has varianc
 | CLT | 236.7652 | 87,688.38 | 2,374.00 | 37.56 |
 | Bit-exact | 236.2851 | 87,696.06 | 2,707.14 | 63.57 |
 
-The table pools **1,382,400,000** BTPE samples, 345,600,000 per other binomial method and 115,200,000 bit-exact samples. The reference sums successive probability ratios around the binomial mode. A separate calculation using integer binomial coefficients confirmed the default mean and both tail probabilities. V1.12 used an integer midpoint for odd sample sizes. The accuracy table evaluates the corrected half-step metric in V1.13.
+Pooled samples total 1,382,400,000 for BTPE, 345,600,000 per other binomial method and 115,200,000 for Bit-Exact. Integer coefficients confirmed the mean and both tails from binomial probability ratios. V1.13 keeps the half step missing in V1.12.
 
-All exact-method results were within **1.5 standard errors** of the reference under the independent-sample model. The automated test flags an exact-method discrepancy above six standard errors. Agreement in these statistics does not establish independence of every random stream or accuracy for more extreme tails. CLT produced **41.1% fewer** four-sigma events than expected. Its approximation is left available for comparison and excluded from the exact-method pass criterion.
+Exact methods stayed within **1.5 standard errors** (flag above six). These checks assume independent samples and cannot validate stream independence or rarer tails. Approximate CLT at K = 24 produced **41.1% fewer** 4σ events and is excluded from the pass criterion.
 
 ## Other checks
 
-- Five bit-count paths matched **2,640** independent Python bit counts across 22 lengths, including partial words, 1,024-bit boundaries and the default workload.
-- BTPE, BTRD and the CPython-style sampler passed bounds, mean and second-moment checks with 100,000 draws at each of 19 sizes, including 59, 60 and 61. Switching between cached table sizes was tested separately.
-- Stopping after seven samples preserved the partial batch and maximum with the graph and file output independently on or off. Stopped and failed runs were excluded from rankings.
-- Tests checked locked run settings, numeric limits, threshold changes, malformed input files, legacy unsigned values, wide half-step values, output size mismatch and a filename conflict. Two 300,006-sample saves were independently decoded and checked against the reported mean, variance, maximum and threshold count.
-- The application and unsigned setup package were compiled locally. Automated UI tests used a hidden window. Manual display checks, interactive installer testing and physical disk failure tests remain outside these results.
+- Five kernels matched 2,640 independent Python counts at 22 lengths, including partial words, 1,024-bit boundaries and 350,757.
+- Three exact binomial methods passed bounds, mean, second moment and cache changes across 19 sizes including 59–61, with 100,000 draws each.
+- All graph/file combinations preserved the seven-sample stopped batch and maximum. Rankings excluded stopped and failed runs.
+- Checked controls, limits, thresholds, malformed files, unsigned legacy and wide half steps, size mismatches and name conflicts. Independent decoding verified moments, maxima and thresholds in two 300,006-sample files.
+- Local app and unsigned setup built. Hidden UI tests exclude visible display, installer interaction and disk failures.
 
 ## Repeat the comparison
 
-This is the historical V1.13 comparison. The regression command now tests the current source. The benchmark commands below explicitly select the two historical versions. See [the current results](WORKER_TESTS.md).
+Regression tracks current source. The paired commands select historical sources. See [V1.14 worker results](WORKER_TESTS.md).
 
-Use a disposable copy outside Dropbox with PureBasic 6.50 x64 on PATH and Python 3.10 or later. The scripts use temporary directories and refuse to overwrite CSV files. Choose fresh filenames for another comparison.
+Use a local copy outside Dropbox, Python 3.10+, PureBasic 6.50 x64 on PATH and new CSV names. Builds use temporary folders.
 
 ```powershell
 python -B tests/regression.py
