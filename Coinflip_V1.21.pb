@@ -32,7 +32,7 @@
 ; =============================================================================
 ; Constants
 ; =============================================================================
-#AppVersion$     = "1.21.2612.35406"
+#AppVersion$     = "1.21.2612.35413"
 #ProgramVersion$ = "V" + #AppVersion$
 #PI_D            = 3.1415926535897931
 
@@ -3595,6 +3595,9 @@ EndProcedure
 Procedure.i MainWinCB(hWnd.i, uMsg.i, wParam.i, lParam.i)
   Protected *rect.RECT, oldTop.i, oldBottom.i, cursor.POINT
   Static maximizePressed.i
+  ; PureBasic can forward child messages to this callback. Only the top-level
+  ; frame has our caption. A scroll area must keep its native client origin.
+  If hWnd <> WindowID(#WinMain) : ProcedureReturn #PB_ProcessPureBasicEvents : EndIf
   Select uMsg
     Case #WM_NCCALCSIZE
       ; Retain the native frame thickness on every side, including when

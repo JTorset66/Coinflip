@@ -24,6 +24,16 @@ Define savedFlips.s = GetGadgetText(#G_Flips)
 Define savedWorkers.i = workerThreadCount
 Define zoom.i, dpi.i, fit.i, checks.i
 If gTheme <> 0 Or uiAccent <> RGB(0,105,108) : End 1 : EndIf
+; A horizontal scrollbar consumes space at the bottom only. The top edge
+; must stay in place when a snap zone is narrower than the fixed view.
+Define scroll.i = GadgetID(#G_MainScroll)
+Define before.POINT, after.POINT
+SetGadgetAttribute(#G_MainScroll, #PB_ScrollArea_InnerWidth, 100)
+ClientToScreen_(scroll, @before)
+SetGadgetAttribute(#G_MainScroll, #PB_ScrollArea_InnerWidth, 2 * GadgetWidth(#G_MainScroll))
+ClientToScreen_(scroll, @after)
+If (GetWindowLongPtr_(scroll, #GWL_STYLE) & #WS_HSCROLL) = 0 Or before\y <> after\y : End 16 : EndIf
+ApplyLayout()
 SetGadgetText(#G_Log, "Keep this log")
 For theme = #THEME_LAST To 0 Step -1
   ApplyTheme(theme)
