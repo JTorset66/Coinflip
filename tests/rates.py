@@ -69,7 +69,7 @@ def audit(trace, log, graph):
     check_rate(re.search(r"Rate: ([\d,]+) samples/s", log)[1], n * 1000 / ms)
     logged = re.findall(r"avg ([\d,]+) cf/ms \| live ([\d,]+) cf/ms", log)
     assert len(logged) == len(periodic), log
-    details = re.findall(r"So far \| ([\d,]+) samples \| max ([\d,]+) heads \| (\d+\.\d{2})σ", log)
+    details = re.findall(r"So far \| ([\d,]+) samples \| max ([\d,]+) heads \| (\d+\.\d{2}) sigma", log)
     assert len(details) == len(periodic), log
     for (a, b), (avg, recent, count), (reported, peak, sigma) in zip(logged, periodic, details):
         assert int(reported.replace(",", "")) == count
@@ -77,7 +77,12 @@ def audit(trace, log, graph):
         check_rate(a, avg)
         check_rate(b, recent)
     assert log.count("Absolute deviation: mean ") == 1
-    assert re.search(r"\d+\.\d{2}σ", log) and "1 sigma = 296.12 heads" in log
+    assert "σ" not in log and "1 sigma = 296.12 heads" in log
+    result = re.search(r"Result: max ([\d,]+) heads \| (\d+\.\d{3})%.*? \| (\d+\.\d{2}) sigma", log)
+    assert result, log
+    peak = int(result[1].replace(",", "")) + 0.5
+    assert result[2] == f"{100 * peak / 350757:.3f}"
+    assert result[3] == f"{peak / (350757**0.5 / 2):.2f}"
     assert "Maximum percentile" in log and "Threshold 300 or more" in log
     assert re.search(r"SD \d+\.\d{2} \| at or above 300 heads: [\d,]+ samples", log)
     print(f"{live_headers} live headers and {len(logged)} progress entries matched, final {last_rate} cf/ms")

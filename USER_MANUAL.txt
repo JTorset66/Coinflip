@@ -84,7 +84,7 @@ Test speed takes two seconds with your graph setting and file saving off. It est
 
 Coinflip learns from successful runs of at least 30 seconds, including manual stops. Start a matching long run within ten minutes of a speed test to improve the correction. Matching includes method, K or kernel, workers, sample size, graph, batch and output settings. Standard graph-on PureBasic BTPE and xoshiro256++ start with measured corrections on the Ryzen AI 9 HX 370. Other setups use local measurements.
 
-The timer covers worker execution. It excludes setup, final file closing and the fair-coin calculation. Avg covers the run so far. Live gives the newest reading 20% weight. Batches cause fluctuations. Rate is samples per second. cf/ms is flips per millisecond, equivalent flips for Binomial. Short counts and rates use up to three significant digits, for example 1.68 trillion, 16.8 trillion or 168 trillion. Trailing decimal zeros are omitted. Full counts keep their precision.
+The timer covers worker execution. It excludes setup, final file closing and the fair-coin calculation. Avg covers the run so far. Live gives the newest reading 20% weight. Batches cause fluctuations. Rate is samples per second. Run size shows the compact total in coin flips (cf), for example 16.8 trillion cf. The unit cf/ms means flips per millisecond, equivalent flips for Binomial. Short counts and rates use up to three significant digits, for example 1.68 trillion, 16.8 trillion or 168 trillion. Trailing decimal zeros are omitted. Full counts keep their precision.
 
 Compare speeds shows measurements from this PC. Use Show to filter, then choose Sort by and Order. Measured shows local date and time. The fastest cf/ms across the filtered pages is 100%. A method at 50% processes half as many flips per millisecond. Binomial counts equivalent flips. Both lines under cf/ms show the same speed. For example, 3,029,267,811 appears above 3.03 billion. The log also shows samples/s.
 
@@ -144,7 +144,7 @@ Read the log
 ------------
 Plan and Work describe the job. Stats estimates the maximum before a fixed run. So far shows progress. Completed gives the actual timed count. The final fair-coin comparison uses the number finished.
 
-For 350,757 fair flips, the heads count has SD 296.12. Result uses this to express the maximum in σ. Distances ignore direction. Their mean is about 236 heads and their SD is 178.51. Compare the graph with the Fair coin line. ppm means parts per million.
+For 350,757 fair flips, the heads count has SD 296.12. The log expresses the largest distance in multiples of this SD, called sigma. The graph header uses the symbol σ. Both show the percentage of flips per sample to three decimals. For example, a distance of 1,690.5 heads appears as 1,690 heads, 0.482% and 5.71 sigma. Distances ignore direction. Their mean is about 236 heads and their SD is 178.51. Compare the graph with the Fair coin line. ppm means parts per million.
 
 Example   I stopped after 169,653,829,471 samples. The largest distance was 2,104.5 heads, displayed as 2,104.
 
@@ -181,9 +181,9 @@ Coinflip opens maximized. View > Fit to window follows the monitor and available
 
 The wheel scrolls the window. Over the run log it scrolls the log first. At the top or bottom, scrolling continues in the window if there is room. Use Shift + wheel to scroll sideways. To change a dropdown, click it and then click a row. Scrolling closes the list without changing your choice.
 
-Alt+R or F10 opens Run. Alt+V opens View, Alt+T Theme and Alt+H Help. Choose Windows (follow system) to switch between light and dark with Windows. Windows Light and Windows Dark keep the brightness you choose. All three follow the Windows accent colour. A Windows contrast theme takes priority. Teal, Sky blue, Sage, Lavender, Rose and Peach stay fixed.
+Alt+R or F10 opens Run. Alt+V opens View, Alt+T Theme and Alt+H Help. Choose Windows (follow system) to switch between light and dark with Windows. Windows Light and Windows Dark keep the brightness you choose. All three follow the Windows accent colour. A Windows contrast theme takes priority. Teal, Sky blue, Sage, Lavender, Rose, Peach and Amber offer Mild colours (default) and Strong colours. The checkmark shows your choice. The settings are disabled for Windows themes. Coinflip remembers your choice when you return to a fixed colour.
 
-View, Fit, Theme and both Append settings are saved locally. To clear the stored comparisons and learned speeds, close Coinflip and delete %LOCALAPPDATA%\Coinflip\speed-v1.tsv. Results stay on this PC. Logs include system details. Save what you need before closing, updating or uninstalling.
+View, Fit, Theme, colour strength and both Append settings are saved locally. To clear the stored comparisons and learned speeds, close Coinflip and delete %LOCALAPPDATA%\Coinflip\speed-v1.tsv. Results stay on this PC. Logs include system details. Save what you need before closing, updating or uninstalling.
 
 Setup normally uses Program Files\Coinflip and creates a desktop shortcut. Help opens this manual, README.txt, LICENSE.txt, THIRD_PARTY_NOTICES.txt and the study PDF. The paper needs a PDF reader.
 

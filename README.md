@@ -8,7 +8,7 @@ The researchers counted **175,421 heads** and **178,079 landings on the starting
 
 Coinflip simulates independent 50/50 trials. It measures the absolute distance from halfway in either direction. A probability under this model cannot establish that a coin is fair. See the [manual](USER_MANUAL.txt) for the study, calculations and a worked example.
 
-[Download V1.25.2612.35991 for Windows x64](https://github.com/JTorset66/Coinflip/releases/tag/v1.25.2612.35991) · [Release notes and checksums](RELEASE_NOTES_v1.25.2612.35991.md)
+[Download V1.25.2612.38456 for Windows x64](https://github.com/JTorset66/Coinflip/releases/tag/v1.25.2612.38456) · [Release notes and checksums](RELEASE_NOTES_v1.25.2612.38456.md)
 
 ## Run
 
@@ -42,12 +42,12 @@ At K = 28,000 the estimated probability is about 1% low at this particular thres
 
 ## Display and results
 
-- **View** follows monitor DPI. Fit adapts to the window. Turn it off for fixed zoom. Hover over Maximize or Restore for Windows 11 Snap. **Theme** (Alt+T) offers six colours and three Windows options. **Windows (follow system)** tracks the Windows app mode. **Windows Light** and **Windows Dark** keep the selected brightness. All three follow accent and contrast changes. Press Enter or leave a number field to commit it.
+- **View** follows monitor DPI. Fit adapts to the window. Turn it off for fixed zoom. Hover over Maximize or Restore for Windows 11 Snap. **Theme** (Alt+T) offers seven colours, including Amber, and three Windows options. Choose **Mild colours** (default) or **Strong colours** for any fixed colour. Coinflip remembers the strength and disables both choices while a Windows theme is active. **Windows (follow system)** tracks the Windows app mode. **Windows Light** and **Windows Dark** keep the selected brightness. All three follow accent and contrast changes. Press Enter or leave a number field to commit it.
 - The wheel scrolls the window. Over the run log, it scrolls the log first and continues with the window at either end. Click a dropdown and then a row to change a selection.
 - The app draws the next panel, progress, text or graph image offscreen. During resizing it can reuse the last graph. Worker priority leaves the window and stop clock time to respond. A busy histogram merge defers the live graph refresh. Large CLT runs publish at most one million uniform draws per batch.
 - **Live graph** starts on. The previous plot and statistics fade until the first new batch arrives. With it off, the graph stays faded. Workers count distances locally. The graph and statistics update once at completion or Stop. Turn it on again to see the graph in full colour. The curve is a fitted reference. Change the threshold after a run to recount. The log compares one sample and the completed run, including the middle 90% of maxima. Threshold results show the average wait, time to a 50% chance and chance of at least one hit by the displayed average wait. These use the measured rate and the independent fair-coin model.
 - **Analyse** snapshots the visible log. Press it again to refresh the open report. It shows the latest complete result, method speeds, matched graph comparisons and recent runs. Tests, failures and unfinished runs are excluded. Log and analysis have separate Copy, Save and Append controls.
-- The log preserves full totals even above 64 bits. Compact counts and rates use up to three significant digits and omit trailing decimal zeros. For example, 16,836,336,000,000 becomes 16.8 trillion. SD and σ use two decimals. Small percentages include ppm.
+- The log preserves full totals even above 64 bits. Compact counts and rates use up to three significant digits and omit trailing decimal zeros. For example, 16,836,336,000,000 becomes 16.8 trillion. **Run size** shows the compact total in coin flips (cf). The graph header and log show the largest distance as a percentage of flips per sample to three decimals. Distances below 1% also include ppm in the log. SD and sigma use two decimals. The graph header uses σ for sigma.
 - Average and live rates share one worker snapshot. Live rates smooth readings after 500 ms. The log includes samples/s. Binomial cf/ms is equivalent flips per millisecond.
 
 ### Time estimates

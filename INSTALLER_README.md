@@ -24,7 +24,7 @@ With Live graph off, the graph stays faded. The graph and statistics update when
 
 Save keeps the text log. Save sample data writes a separate binary file. The default .cfcomp chooses lossless packing based on flips per sample and run length. Use .cf16 for 16-bit words with extensions for large values, or .cfdata for older versions. For direct access, .data uses two bytes per sample with no header. It stores whole distances up to 65,535 from the midpoint rounded down. Old .cfpack files still open. Click the format panel for details and disk limits. Save before closing.
 
-Use View for zoom and Fit to window. Hover over Maximize or Restore for Windows 11 Snap. Press Alt+T for Windows (follow system), Windows Light, Windows Dark or six fixed colours. Help includes the manual, worked example and offline study.
+Use View for zoom and Fit to window. Hover over Maximize or Restore for Windows 11 Snap. Press Alt+T for seven fixed colours, including Amber. Choose Mild colours or Strong colours. Windows (follow system), Windows Light and Windows Dark use the Windows accent instead. Help includes the manual, worked example and offline study.
 
 Bartoš et al., Journal of the American Statistical Association (2025)
 https://doi.org/10.1080/01621459.2025.2516210

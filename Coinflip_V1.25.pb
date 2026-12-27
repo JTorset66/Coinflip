@@ -69,7 +69,7 @@
 ; =============================================================================
 ; Constants
 ; =============================================================================
-#AppVersion$     = "1.25.2612.35991"
+#AppVersion$     = "1.25.2612.38456"
 #ProgramVersion$ = "V" + #AppVersion$
 #PI_D            = 3.1415926535897931
 
@@ -128,6 +128,7 @@ Global uiLimit.l = RGB(164,74,14)
 Global uiBand.l, uiGrid.l, uiHover.l
 Global uiShadowLight.l, uiShadowMid.l, uiShadowDark.l
 Global gTheme.i, uiDark.i, uiContrast.i, paletteRevision.i, themeRefreshPending.i
+Global strongColours.i   ; Remember the fixed palette setting even while Windows controls the colours.
 Global uiTitle.l, uiTitleInk.l
 
 ; The graph receives all remaining space above this minimum height.
@@ -342,6 +343,10 @@ Enumeration MenuItems 1
   #Menu_ThemeWindows
   #Menu_ThemeWindowsLight
   #Menu_ThemeWindowsDark
+  ; Keep the original theme offsets in Coinflip.ini, including Windows 6 to 8.
+  #Menu_ThemeAmber
+  #Menu_ColourMild
+  #Menu_ColourStrong
 EndEnumeration
 
 ; =============================================================================
@@ -4114,7 +4119,8 @@ Global Dim gCommitEditOldProc.i(#G_Count - 1)
 #THEME_WINDOWS = #Menu_ThemeWindows - #Menu_ThemeTeal
 #THEME_WINDOWS_LIGHT = #Menu_ThemeWindowsLight - #Menu_ThemeTeal
 #THEME_WINDOWS_DARK = #Menu_ThemeWindowsDark - #Menu_ThemeTeal
-#THEME_LAST = #THEME_WINDOWS_DARK
+#THEME_AMBER = #Menu_ThemeAmber - #Menu_ThemeTeal
+#THEME_LAST = #THEME_AMBER
 #TITLE_BAR_H = 32
 #MENU_STRIP_H = 26
 #CF_DPICHANGED = $02E0
@@ -4455,6 +4461,11 @@ Procedure.i InstallWheelControl(hwnd.i, tool.i)
   ProcedureReturn #True
 EndProcedure
 
+; The stored IDs for the Windows themes sit between Peach and Amber.
+Procedure.i IsWindowsTheme(choice.i)
+  ProcedureReturn Bool(choice >= #THEME_WINDOWS And choice <= #THEME_WINDOWS_DARK)
+EndProcedure
+
 Procedure.i MainWinCB(hWnd.i, uMsg.i, wParam.i, lParam.i)
   Protected *rect.RECT, oldTop.i, oldBottom.i, cursor.POINT
   Static maximizePressed.i
@@ -4556,7 +4567,7 @@ Procedure.i MainWinCB(hWnd.i, uMsg.i, wParam.i, lParam.i)
       ; Windows can send several messages for one theme change, including
       ; WM_THEMECHANGED and WM_DWMCOLORIZATIONCOLORCHANGED. Queue one redraw
       ; for the event loop so the window callback can return immediately.
-      If chromeReady And gTheme >= #THEME_WINDOWS
+      If chromeReady And IsWindowsTheme(gTheme)
         If Not themeRefreshPending
           themeRefreshPending = #True
           PostEvent(#EventRefreshTheme, #WinMain, 0, 0, 0)
@@ -5164,9 +5175,28 @@ Procedure SetWindowsPalette()
   Next
 EndProcedure
 
+; Strong colours use a brighter tint for the plot and panels, with a
+; separate, darker accent for text. Keep the paper and marker colours.
+Procedure SetStrongPalette(tint.l, accent.l)
+  uiAccent = accent
+  uiBackdrop = MixColour(uiPaper, tint, 30)
+  uiSummary = MixColour(uiPaper, tint, 17)
+  uiWash = MixColour(uiPaper, tint, 30)
+  uiBand = MixColour(uiPaper, tint, 65)
+  uiRule = MixColour(uiPaper, tint, 46)
+  uiGrid = MixColour(uiPaper, tint, 14)
+  uiMuted = MixColour(uiMuted, uiInk, 25)
+  uiTitle = MixColour(uiInk, accent, 65)
+  uiHover = MixColour(uiTitle, tint, 20)
+  uiShadowLight = MixColour(uiBackdrop, accent, 4)
+  uiShadowMid = MixColour(uiBackdrop, accent, 9)
+  uiShadowDark = MixColour(uiBackdrop, accent, 17)
+EndProcedure
+
 ; The saved theme is a menu offset from Teal. Resolve its colours each
 ; time and reset shared defaults so dark plot markers cannot carry over.
 Procedure SetPalette(choice.i)
+  Protected tint.l, accent.l
   If choice < 0 Or choice > #THEME_LAST : choice = 0 : EndIf
   gTheme = choice : paletteRevision + 1
   uiDark = #False : uiContrast = #False
@@ -5176,6 +5206,7 @@ Procedure SetPalette(choice.i)
       SetWindowsPalette()
       ProcedureReturn
     Case #Menu_ThemeSky
+      tint = RGB(24,130,240) : accent = RGB(0,74,151)
       uiBackdrop = RGB(230,240,252) : uiSummary = RGB(235,244,255)
       uiInk = RGB(27,54,87) : uiMuted = RGB(71,95,123)
       uiAccent = RGB(34,94,156) : uiWash = RGB(225,240,255)
@@ -5184,6 +5215,7 @@ Procedure SetPalette(choice.i)
       uiShadowLight = RGB(223,234,250) : uiShadowMid = RGB(216,228,244) : uiShadowDark = RGB(200,216,237)
 
     Case #Menu_ThemeSage
+      tint = RGB(41,171,94) : accent = RGB(16,87,48)
       uiBackdrop = RGB(232,241,232) : uiSummary = RGB(237,246,237)
       uiInk = RGB(34,62,51) : uiMuted = RGB(72,100,83)
       uiAccent = RGB(46,105,75) : uiWash = RGB(227,242,231)
@@ -5192,6 +5224,7 @@ Procedure SetPalette(choice.i)
       uiShadowLight = RGB(225,235,225) : uiShadowMid = RGB(217,229,218) : uiShadowDark = RGB(203,218,206)
 
     Case #Menu_ThemeLavender
+      tint = RGB(141,73,235) : accent = RGB(90,37,152)
       uiBackdrop = RGB(238,234,248) : uiSummary = RGB(243,239,252)
       uiInk = RGB(54,41,79) : uiMuted = RGB(98,86,118)
       uiAccent = RGB(105,69,148) : uiWash = RGB(239,231,251)
@@ -5200,6 +5233,7 @@ Procedure SetPalette(choice.i)
       uiShadowLight = RGB(232,226,244) : uiShadowMid = RGB(225,218,240) : uiShadowDark = RGB(212,203,231)
 
     Case #Menu_ThemeRose
+      tint = RGB(236,59,120) : accent = RGB(148,19,73)
       uiBackdrop = RGB(250,234,238) : uiSummary = RGB(255,240,243)
       uiInk = RGB(80,43,60) : uiMuted = RGB(116,84,99)
       uiAccent = RGB(150,61,98) : uiWash = RGB(252,230,237)
@@ -5208,6 +5242,7 @@ Procedure SetPalette(choice.i)
       uiShadowLight = RGB(245,226,232) : uiShadowMid = RGB(239,218,225) : uiShadowDark = RGB(230,203,213)
 
     Case #Menu_ThemePeach
+      tint = RGB(255,117,56) : accent = RGB(151,46,13)
       uiBackdrop = RGB(249,238,228) : uiSummary = RGB(255,243,233)
       uiInk = RGB(79,52,41) : uiMuted = RGB(115,89,78)
       uiAccent = RGB(146,70,49) : uiWash = RGB(252,235,224)
@@ -5215,7 +5250,17 @@ Procedure SetPalette(choice.i)
       uiGrid = RGB(251,239,231) : uiHover = RGB(112,77,64)
       uiShadowLight = RGB(244,231,221) : uiShadowMid = RGB(238,224,213) : uiShadowDark = RGB(228,210,197)
 
+    Case #Menu_ThemeAmber
+      tint = RGB(255,177,0) : accent = RGB(125,69,0)
+      uiBackdrop = RGB(251,243,219) : uiSummary = RGB(255,249,231)
+      uiInk = RGB(69,48,13) : uiMuted = RGB(109,86,48)
+      uiAccent = RGB(136,82,0) : uiWash = RGB(255,244,213)
+      uiRule = RGB(237,217,163) : uiBand = RGB(255,227,156)
+      uiGrid = RGB(249,241,218) : uiHover = RGB(110,76,15)
+      uiShadowLight = RGB(246,236,207) : uiShadowMid = RGB(240,227,193) : uiShadowDark = RGB(225,207,163)
+
     Default  ; Original teal colours, including for older settings files.
+      tint = RGB(0,176,171) : accent = RGB(0,85,87)
       uiBackdrop = RGB(234,240,247) : uiSummary = RGB(236,244,249)
       uiInk = RGB(24,44,66) : uiMuted = RGB(74,96,117)
       uiAccent = RGB(0,105,108) : uiWash = RGB(228,243,243)
@@ -5224,6 +5269,7 @@ Procedure SetPalette(choice.i)
       uiShadowLight = RGB(228,235,243) : uiShadowMid = RGB(221,230,240) : uiShadowDark = RGB(209,220,233)
   EndSelect
   uiTitle = uiInk : uiTitleInk = uiPaper
+  If strongColours : SetStrongPalette(tint, accent) : EndIf
 EndProcedure
 
 Procedure LoadViewPreference()
@@ -5232,12 +5278,14 @@ Procedure LoadViewPreference()
     PreferenceGroup("View")
     gViewScalePct = NormalizeViewScale(ReadPreferenceInteger("ScalePercent", #VIEW_SCALE_DEFAULT))
     fitWindow = Bool(ReadPreferenceInteger("FitWindow", 1))
+    strongColours = Bool(ReadPreferenceInteger("StrongColours", 0) = 1)
     SetPalette(ReadPreferenceInteger("Theme", 0))
     PreferenceGroup("Files")
     gAppendLogExports = Bool(ReadPreferenceInteger("AppendLogExports", ReadPreferenceInteger("AppendTextExports", 0)))
     gAppendAnalysisExports = Bool(ReadPreferenceInteger("AppendAnalysisExports", ReadPreferenceInteger("AppendTextExports", 0)))
     ClosePreferences()
   Else
+    strongColours = #False
     SetPalette(0)
     gViewScalePct = #VIEW_SCALE_DEFAULT
     gAppendLogExports = 0
@@ -5252,6 +5300,7 @@ Procedure SaveViewPreference()
     WritePreferenceInteger("ScalePercent", gViewScalePct)
     WritePreferenceInteger("FitWindow", fitWindow)
     WritePreferenceInteger("Theme", gTheme)
+    WritePreferenceInteger("StrongColours", strongColours)
     PreferenceGroup("Files")
     WritePreferenceInteger("AppendLogExports", Bool(gAppendLogExports))
     WritePreferenceInteger("AppendAnalysisExports", Bool(gAppendAnalysisExports))
@@ -5621,6 +5670,34 @@ Procedure DrawProgressCanvas(percent.i, forceRedraw.i = #False)
   EndIf
 EndProcedure
 
+; Keep the original spacing on wide screens. Before dropping any field,
+; try tighter spacing and omit the progress already shown on the bar.
+; Call only while the status font is selected on a drawing surface.
+Procedure.s FitPlotStatus(text.s, available.i)
+  Protected divider.s = " | ", fields.i, visible.s, shorter.s
+  If TextWidth(text) <= available : ProcedureReturn text : EndIf
+  visible = ReplaceString(text, "   |   ", divider)
+  visible = ReplaceString(visible, "  ", " ")
+  fields = CountString(visible, divider) + 1
+  If TextWidth(visible) <= available : ProcedureReturn visible : EndIf
+
+  ; The last field of a completed run includes the percentage and sigma.
+  ; Prefer the full rate and maximum together if they still fit.
+  If fields = 3 And FindString(visible, divider + "Max ")
+    shorter = StringField(visible, 2, divider) + divider + StringField(visible, 3, divider)
+    If TextWidth(shorter) <= available : ProcedureReturn shorter : EndIf
+  EndIf
+  While fields > 1 And TextWidth(visible) > available
+    If fields = 3 And FindString(visible, divider + "Live ")
+      visible = StringField(visible, 2, divider) + divider + StringField(visible, 3, divider)
+    Else
+      visible = Left(visible, Len(visible) - Len(StringField(visible, fields, divider)) - Len(divider))
+    EndIf
+    fields - 1
+  Wend
+  ProcedureReturn visible
+EndProcedure
+
 Procedure DrawPlotStatusCanvas(text.s, forceRedraw.i = #False)
   If IsGadget(#G_PlotInfo) = 0 : ProcedureReturn : EndIf
 
@@ -5644,22 +5721,10 @@ Procedure DrawPlotStatusCanvas(text.s, forceRedraw.i = #False)
     If gFontUi : DrawingFont(FontID(gFontUi)) : EndIf
 
     Protected padX.i = TextHeight("Ag") / 2
-    Protected visible.s = text
+    Protected visible.s = FitPlotStatus(text, w - 2 * padX)
     Box(0, 0, w, h, uiPaper)
     RoundBox(0, 0, w, h, padX, padX, uiWash)
     DrawingMode(#PB_2DDrawing_Transparent)
-    ; Remove complete trailing fields as space shrinks, keeping the rates.
-    Protected separator.s = "   |   "
-    Protected fields.i = CountString(visible, separator) + 1
-    While fields > 1 And TextWidth(visible) > w - 2 * padX
-      If fields = 3 And FindString(visible, "Live  ")
-        ; Progress is already on the progress bar.
-        visible = StringField(visible, 2, separator) + separator + StringField(visible, 3, separator)
-      Else
-        visible = Left(visible, Len(visible) - Len(StringField(visible, fields, separator)) - Len(separator))
-      EndIf
-      fields - 1
-    Wend
     DrawText(padX, (h - TextHeight(visible)) / 2, visible, uiAccent)
 
     StopDrawing()
@@ -5825,6 +5890,18 @@ Procedure.s FormatSD(value.d)
   ProcedureReturn FormatNumber(value, 2, ".", ",")
 EndProcedure
 
+; Spell out sigma in text that may be copied to a file or read aloud.
+; The graph header keeps the short symbol for narrow windows.
+Procedure.s SigmaText(value.d)
+  ProcedureReturn FormatSD(value) + " sigma"
+EndProcedure
+
+; Use the measured distance, including the half step for odd samples.
+; Three decimals here are independent of the rounded whole-head label.
+Procedure.s DeviationPercentText(value.d)
+  ProcedureReturn FormatNumber(value, 3, ".", ",") + "%"
+EndProcedure
+
 Procedure.s FormatCfMs(speed.d)
   If speed < 0.0
     ProcedureReturn "n/a"
@@ -5859,12 +5936,12 @@ Procedure.d ParseResultSigmaFromText(text.s)
   partCount = CountString(text, "|") + 1
   For i = partCount To 1 Step -1
     valueText = CleanLogValue(StringField(text, i, "|"))
-    If (Right(valueText, 1) = "s" Or Right(valueText, 1) = sigmaUnit) And StartsWithNumber(valueText)
-      valueText = Left(valueText, Len(valueText) - 1)
-      valueText = CleanLogValue(valueText)
-      If valueText <> ""
-        ProcedureReturn ValD(valueText)
-      EndIf
+    ; Earlier releases appended the Greek letter or just "s".
+    If Not StartsWithNumber(valueText) : Continue : EndIf
+    If LCase(Right(valueText, 6)) = " sigma"
+      ProcedureReturn ValD(Left(valueText, Len(valueText) - 6))
+    ElseIf Right(valueText, 1) = sigmaUnit Or Right(valueText, 1) = "s"
+      ProcedureReturn ValD(Left(valueText, Len(valueText) - 1))
     EndIf
   Next
 
@@ -5896,8 +5973,7 @@ Procedure.s LogPayloadValue(payload.s, label.s)
   ProcedureReturn ""
 EndProcedure
 
-; The whole-number display is deliberately separate from the measurements.
-; Keep small nonzero percentages visible instead of labelling them as zero.
+; Whole percentages are used for speed comparisons in Analyse.
 Procedure.s WholePercent(value.d)
   If value > 0 And value < 1 : ProcedureReturn "<1%" : EndIf
   ProcedureReturn FormatNumber(value, 0, ".", ",") + "%"
@@ -6172,7 +6248,7 @@ Procedure MaybeLogPeriodicThroughput(elapsedMs.d, progress.i, etaSeconds.d, thro
 
   LogLine(msg)
   Protected detail.s = "So far | " + CountText(samples) + " samples | max " + CountText(Int(peak)) + " heads"
-  If sigmaHeads > 0.0 : detail + " | " + FormatSD(peak / sigmaHeads) + sigmaUnit : EndIf
+  If sigmaHeads > 0.0 : detail + " | " + SigmaText(peak / sigmaHeads) : EndIf
   LogLine(detail)
 
   Repeat
@@ -7020,7 +7096,7 @@ Procedure UpdateDerivedInfo()
       DrawDerivedCanvas(sampleLabel + #TAB$ + CountText(totalSamples) + #LF$ + flipLabel + #TAB$ + label + #LF$ + "Time" + #TAB$ + FormatDuration(seconds))
     Else
       If Len(gross) > 25 : gross = label : EndIf
-      DrawDerivedCanvas(sampleLabel + #TAB$ + CountText(totalSamples) + #LF$ + flipLabel + #TAB$ + gross + #LF$ + "Run size" + #TAB$ + label)
+      DrawDerivedCanvas(sampleLabel + #TAB$ + CountText(totalSamples) + #LF$ + flipLabel + #TAB$ + gross + #LF$ + "Run size" + #TAB$ + label + " cf")
     EndIf
   EndIf
   Protected fileFormat.s = FormatSummary(width, flips), formatLabel.s = "Format", sizeLabel.s = "If saved"
@@ -7268,7 +7344,7 @@ Procedure SetPlotStatusLine(prefix.s, progress.i, etaSeconds.d, throughputFlipsP
   If liveThroughputFlipsPerMs >= 0.0 : text + divider + "Live  " + FormatCfMs(liveThroughputFlipsPerMs) : EndIf
   If etaSeconds >= 0.0 : text + divider + "ETA  " + FormatDuration(etaSeconds) : EndIf
   If maxDeviation >= 0
-    text + divider + "Max  " + DeviationText(maxDeviation) + " heads  (" + WholePercent(maxPct) + ", " + FormatSD(zSigma) + sigmaUnit + ")"
+    text + divider + "Max  " + DeviationText(maxDeviation) + " heads  (" + DeviationPercentText(maxPct) + ", " + FormatSD(zSigma) + sigmaUnit + ")"
   EndIf
 
   ; Match the progress bar cadence. Both controls use the same snapshot.
@@ -8093,7 +8169,7 @@ Procedure.s BuildLogAnalysisSummary(logText.s)
           graph = r\graphState
           If graph = "" : graph = "?" : EndIf
           details + Str(runs) + "  " + name + " | graph " + graph + " | " +
-                     FormatCfMs(r\speed) + " | " + FormatSD(z) + sigmaUnit + #LF$
+                     FormatCfMs(r\speed) + " | " + SigmaText(z) + #LF$
         Else
           skipped + 1
         EndIf
@@ -8174,7 +8250,7 @@ Procedure.s BuildLogAnalysisSummary(logText.s)
   If last\rate <> "" : report + " | " + last\rate : EndIf
   If last\elapsed <> "" : report + " | " + last\elapsed : EndIf
   report + #LF$ + "Largest distance from halfway  " + Trim(ReplaceString(StringField(last\result, 1, "|"), "max ", "")) +
-            "  (" + FormatSD(latestZ) + sigmaUnit + ")" + #LF$
+            "  (" + SigmaText(latestZ) + ")" + #LF$
   If last\observed <> "" : report + "Distances  " + last\observed + #LF$ : EndIf
   If last\reach <> "" : report + last\reach + #LF$ : EndIf
   If FindString(last\mode, "CLT K=")
@@ -8593,18 +8669,27 @@ Procedure.i BarWindowProc(hwnd.i, msg.i, wp.i, lp.i)
 EndProcedure
 
 Procedure UpdateThemeChecks()
-  Protected item.i
+  Protected item.i, windows.i = IsWindowsTheme(gTheme)
   If IsMenu(#MENU_THEME)
-    For item = #Menu_ThemeTeal To #Menu_ThemeWindowsDark
+    For item = #Menu_ThemeTeal To #Menu_ThemeAmber
       SetMenuItemState(#MENU_THEME, item, Bool(item = #Menu_ThemeTeal + gTheme))
     Next
+    ; Neither strength applies while Windows supplies the palette.
+    DisableMenuItem(#MENU_THEME, #Menu_ColourMild, windows)
+    DisableMenuItem(#MENU_THEME, #Menu_ColourStrong, windows)
+    SetMenuItemState(#MENU_THEME, #Menu_ColourMild, Bool(Not windows And Not strongColours))
+    SetMenuItemState(#MENU_THEME, #Menu_ColourStrong, Bool(Not windows And strongColours))
   EndIf
 EndProcedure
 
 ; A Windows update can change the colours without changing the menu
 ; choice. Reapply the palette in that case and keep the saved choice.
-Procedure ApplyTheme(choice.i, systemChange.i = #False)
-  If choice = gTheme And Not systemChange : ProcedureReturn : EndIf
+Procedure ApplyTheme(choice.i, systemChange.i = #False, strength.i = -1)
+  ; A normal theme change keeps the last fixed strength. A strength change
+  ; repaints the current theme without disturbing any simulation settings.
+  If strength < 0 Or IsWindowsTheme(choice) : strength = strongColours : EndIf
+  If choice = gTheme And strength = strongColours And Not systemChange : ProcedureReturn : EndIf
+  strongColours = strength
   SetPalette(choice)
   UpdateThemeChecks()
   ; Paint all cached canvases and child controls together. Leave the current
@@ -8624,7 +8709,7 @@ Procedure RefreshWindowsTheme()
   ; Display and colour notifications can arrive together. Refresh the
   ; monitor bounds here so ApplyTheme only needs one layout pass.
   ApplyMainWindowScaleBounds()
-  If gTheme >= #THEME_WINDOWS
+  If IsWindowsTheme(gTheme)
     ApplyTheme(gTheme, #True)
   Else
     ApplyLayout()
@@ -8657,10 +8742,14 @@ Procedure BuildMenuBar()
     MenuItem(#Menu_ThemeLavender, "Lavender")
     MenuItem(#Menu_ThemeRose, "Rose")
     MenuItem(#Menu_ThemePeach, "Peach")
+    MenuItem(#Menu_ThemeAmber, "Amber")
     MenuBar()
     MenuItem(#Menu_ThemeWindows, "Windows (follow system)")
     MenuItem(#Menu_ThemeWindowsLight, "Windows Light")
     MenuItem(#Menu_ThemeWindowsDark, "Windows Dark")
+    MenuBar()
+    MenuItem(#Menu_ColourMild, "Mild colours")
+    MenuItem(#Menu_ColourStrong, "Strong colours")
     UpdateThemeChecks()
   EndIf
   If CreatePopupMenu(#MENU_HELP)
@@ -11236,7 +11325,7 @@ Procedure StartSimulation()
         LogLine("Mode: BINOMIAL | BTRD exact")
       Case 2
         If sigmaTailCap > 0.0
-          LogLine("Mode: BINOMIAL | CLT K=" + Str(configuredBinomialCltK) + " | tail cap +/-" + FormatSD(sigmaTailCap) + sigmaUnit)
+          LogLine("Mode: BINOMIAL | CLT K=" + Str(configuredBinomialCltK) + " | tail cap +/-" + SigmaText(sigmaTailCap))
         Else
           LogLine("Mode: BINOMIAL | CLT K=" + Str(configuredBinomialCltK))
         EndIf
@@ -11419,12 +11508,12 @@ Procedure FinalizeSimulation()
     LogLine("Done cf: " + FlipText(totalSamples, configuredFlipsPerSample) + " | " + FormatNamedCoinFlips(totalFlips))
   EndIf
 
-  Protected maxLine.s = "Result: max " + DeviationText(maxDeviationAbsoluteOverall) + " heads | " + WholePercent(maxDeviationPercentOverall)
+  Protected maxLine.s = "Result: max " + DeviationText(maxDeviationAbsoluteOverall) + " heads | " + DeviationPercentText(maxDeviationPercentOverall)
   If maxDeviationPercentOverall > 0 And maxDeviationPercentOverall < 1
     maxLine + " (" + FormatNumber(maxDeviationPercentOverall * 10000.0, 0, ".", ",") + " ppm)"
   EndIf
   If sigmaHeads > 0.0
-    maxLine + " | " + FormatSD(zFinal) + sigmaUnit
+    maxLine + " | " + SigmaText(zFinal)
   EndIf
   LogLine(maxLine)
   ; Samples/s is directly comparable between bit generators and samplers.
@@ -12010,8 +12099,10 @@ Repeat
           ShowMenuBelow(#G_MenuView, #MENU_VIEW)
         Case #Menu_OpenTheme
           ShowMenuBelow(#G_MenuTheme, #MENU_THEME)
-        Case #Menu_ThemeTeal To #Menu_ThemeWindowsDark
+        Case #Menu_ThemeTeal To #Menu_ThemeAmber
           ApplyTheme(EventMenu() - #Menu_ThemeTeal)
+        Case #Menu_ColourMild, #Menu_ColourStrong
+          ApplyTheme(gTheme, #False, Bool(EventMenu() = #Menu_ColourStrong))
         Case #Menu_OpenHelp
           ShowMenuBelow(#G_MenuHelp, #MENU_HELP)
         Case #Menu_ViewFit
